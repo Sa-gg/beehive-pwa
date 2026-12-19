@@ -30,6 +30,7 @@ import { exportDatabase, resetDatabase } from '../../../local/db'
 import { buildEncryptedBackup, restoreBackupText } from '../../../local/backup'
 import { getCloudBackupConfig } from '../../../local/cloudBackup'
 import { CloudBackupCard } from '../../components/features/Admin/CloudBackupCard'
+import { FirebaseSyncCard } from '../../components/features/Admin/FirebaseSyncCard'
 
 // Toggle Switch Component
 const ToggleSwitch = ({ 
@@ -1282,6 +1283,8 @@ export const SettingsPage = () => {
             </div>
 
             <CloudBackupCard />
+
+            <FirebaseSyncCard />
           </div>
         )}
       </div>

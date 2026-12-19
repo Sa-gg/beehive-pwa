@@ -350,6 +350,40 @@ export async function importDatabase(json: string): Promise<number> {
 }
 
 /**
+ * Apply records received from a sync source (e.g. Firestore) into a local
+ * collection and persist to IndexedDB. Unlike `save()`, this does NOT fire the
+ * `beehive:local-change` event, so the sync engine won't echo remote changes
+ * back to the server. Other open tabs are told to reload from IndexedDB.
+ */
+export async function applyRemoteChanges(
+  name: CollectionName,
+  upserts: unknown[],
+  removedIds: string[]
+): Promise<void> {
+  if (!(COLLECTION_NAMES as readonly string[]).includes(name)) return;
+  const current = ((state as any)[name] as any[]).slice();
+  const byId = new Map<string, any>(current.map((r) => [r.id, r]));
+  let changed = false;
+  for (const rec of upserts) {
+    const id = rec && typeof (rec as any).id === 'string' ? (rec as any).id : null;
+    if (!id) continue;
+    const prev = byId.get(id);
+    const recStr = JSON.stringify(rec);
+    if (!prev || JSON.stringify(prev) !== recStr) {
+      byId.set(id, rec);
+      changed = true;
+    }
+  }
+  for (const id of removedIds) {
+    if (byId.delete(id)) changed = true;
+  }
+  if (!changed) return;
+  (state as any)[name] = Array.from(byId.values());
+  await idbPut(COLLECTION_STORE, (state as any)[name], name);
+  postSync({ type: 'collections', names: [name] });
+}
+
+/**
  * Serialize local business data (orders, products, inventory, etc.) + uploaded
  * images for backup. Staff accounts (`users`, including password hashes) and
  * the manager PIN are deliberately EXCLUDED so an exported JSON file never

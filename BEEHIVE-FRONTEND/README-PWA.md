@@ -233,6 +233,81 @@ third-party database.
 
 ---
 
+## Live Sync — Firebase Firestore (free Spark plan, optional)
+
+**Settings → Live Sync — Firebase Firestore** adds **real-time multi-device sync** on top of the
+offline-first app. IndexedDB stays the primary, fully-offline store; Firestore is a cloud mirror
+that pushes local changes and delivers remote changes live. (Google Drive backup above remains
+the encrypted snapshot/restore safety net — both can be used together.)
+
+### One-time Firebase setup (~5 min, free — Spark plan, no credit card)
+
+1. `console.firebase.google.com` → **Add project** (Analytics optional). Stay on the free Spark plan.
+2. **Build → Authentication → Get started → Sign-in method → Email/Password**: Enable → Save.
+   Then **Users → Add user**: create a dedicated sync account (e.g. `sync@yourcafe.com`, strong
+   password) and copy its **UID**.
+3. **Build → Firestore Database → Create database** → Production mode → nearby region (e.g.
+   `asia-southeast1`) → Create.
+4. **Firestore → Rules**: paste the rules below (template also in `firebase/firestore.rules`) and
+   **Publish**. Restricting to the sync account UID is required — `allow if request.auth != null`
+   alone would let anyone who signs up with the public API key in.
+   ```
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /{document=**} {
+         allow read, write: if request.auth != null &&
+           request.auth.uid == 'PASTE_YOUR_SYNC_UID_HERE';
+       }
+     }
+   }
+   ```
+5. **Project settings (gear) → General → Your apps → Web (`</>`)** → register app → copy the
+   `firebaseConfig` object.
+6. **Settings → Live Sync**: paste the config, sync email and password → **Connect Live Sync**.
+   After connecting, **Show Security Rules** displays the exact rules with your UID filled in
+   (with a Copy button) — handy if you connected before publishing rules.
+
+### How sync works
+
+- **Synced collections:** `categories`, `menu_items`, `menu_item_variants`, `menu_item_addons`,
+  `menu_item_ingredients`, `orders`, `order_items`, `order_item_addons`, `inventory_items`,
+  `stock_transactions`, `stock_transaction_metadata_audit`, `expenses`, `loyalty_customers`,
+  `loyalty_transactions`.
+- **Never synced (stay on-device):** staff accounts (`users`), manager PIN, device settings
+  (open/close time, POS toggles, permissions), uploaded images/receipts, login session.
+- **Data model:** Firestore documents `bh_<collection>/<recordId>` with one field `payload`
+  (JSON-encoded record). The sync engine (`local/firebaseSyncCore.ts`) runs on top of the local
+  database: it diffs each collection against a persisted **shadow** (last synced hashes) and
+  batches writes (400/doc batch); remote `onSnapshot` changes are applied with
+  `applyRemoteChanges` (IndexedDB persisted, no echo).
+- **Auth:** Firebase Auth Email/Password with the dedicated sync account; the Firebase session
+  persists in the browser so sync resumes automatically on next launch. The password is never
+  stored by the app. Tokens are managed by the Firebase SDK.
+- **Offline:** everything keeps working against IndexedDB. While offline, local edits queue and
+  push when back online; listener changes apply in real time when connected. On the next launch,
+  a 3-way merge using the persisted shadow re-syncs edits made offline before the app closed.
+- **Conflict policy:** a pending local write always wins (remote snapshots for that record are
+  ignored until the push settles); otherwise remote wins, except when the local record changed
+  since its last synced hash (local wins and is pushed). On the **first-ever sync** of a device
+  (no shadow), remote wins for records that exist in both places and local-only records are
+  pushed. Best practice: one primary till writes; manager phones read live.
+- **Controls:** live status badge (Initial sync / Syncing (n) / Up to date / Offline), Last sync
+  time, **Sync Now** (force push), **Retry / Reconnect** (re-attach listeners after fixing rules),
+  **Disconnect** (signs out of Firebase and stops sync; the saved config stays for convenience).
+- **Security & privacy:** rules limit all reads/writes to the sync account UID; data is not
+  end-to-end encrypted (Google can read Firestore data, like most managed databases) — don't
+  link sync on untrusted devices and keep the sync account password private.
+- **Free tier (Spark):** 1 GiB stored, 20K document writes/day, 50K reads/day, 20K deletes/day,
+  10 GiB/month egress. A café's daily orders are well within write limits. Note each launch with
+  sync connected reads the synced documents once for the initial snapshot, so reads grow with
+  history — if the project ever exceeds the daily free quota, requests fail until reset; upgrade
+  to **Blaze** (pay-as-you-go with budget alerts, same free usage included) if that happens.
+  Firestore backups/TTL and Cloud Storage for images are not free — images intentionally stay
+  local.
+
+---
+
 ## Accountability & Theft Prevention (Staff Attribution)
 
 Every order is attributed to the **actual logged-in staff account (by name)**, not a generic role:
@@ -275,12 +350,12 @@ Run from `BEEHIVE-FRONTEND/`:
 | `npm run build` | Type-check (`tsc -b`) + production build + service worker generation |
 | `npm run preview` | Serve the production build locally (test PWA/offline) |
 | `npm run prepare:assets` | Regenerate optimized menu WebP images and PWA icons |
-| `npm run test:local` | Node test-suite for the local data layer/services (39 tests, uses `fake-indexeddb`) |
+| `npm run test:local` | Node test-suite for the local data layer/services (46 tests, uses `fake-indexeddb`) |
 | `npm run lint` | ESLint |
 
 ### Verification performed
 
-- `npm run test:local` — **39/39 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
+- `npm run test:local` — **46/46 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
   stock transactions, recipes & auto out-of-stock, variants/add-ons & price calculation, orders
   (numbering, stock deduction on completion, replenishment on void, merges, tab items), staff
   accountability attribution (`createdBy` / `processedBy`, payment attribution not overwritten by
@@ -300,6 +375,15 @@ Run from `BEEHIVE-FRONTEND/`:
   no accounts) → auto-backup ~6s after a POS order (snapshot includes the order) → manual export
   encrypted `.json.enc` → Backup Now → Reset → Restore Latest from Drive restores the order;
   connection config persists across reset; zero console errors.
+- Firebase live-sync engine tested in Node with a mock backend (**7 tests**, part of the 46):
+  config parsing (`firebaseConfig` JS/JSON), rules generation, initial sync (remote wins on
+  first sync, local-only records pushed, users/settings/uploads never synced), local edit/delete
+  push, remote update/delete apply, pending local write wins over concurrent remote change,
+  restart with persisted shadow (offline edit synced via 3-way merge, unchanged records not
+  re-pushed), failed push error handling + retry. UI card verified in headless Chromium (visible,
+  invalid config rejected with a friendly error, no console errors; main E2E remains 24/24).
+  The real Firebase sign-in/Firestore connection could not be exercised here because it requires
+  the owner's own Firebase project (same as the Google OAuth client for Drive backup).
 - Live Netlify site verified: precache **13 entries in ~6 s**, "Offline Ready" toast, persistent
   profile cold-start offline; new order records `createdBy: "Admin User"`, order details show
   Taken By, Reports shows Cashier Accountability, and the downloaded backup has no `users`,

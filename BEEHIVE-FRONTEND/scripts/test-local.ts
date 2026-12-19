@@ -19,6 +19,9 @@ import * as dashboard from '../src/local/services/dashboard.service';
 import * as uploads from '../src/local/services/uploads.service';
 import * as settings from '../src/local/services/settings.service';
 import { setSessionUser } from '../src/local/session';
+import { save } from '../src/local/db';
+import { SyncEngine, type SyncBackend, type SyncSnapshotChange, type SyncWriteOp } from '../src/local/firebaseSyncCore';
+import { parseFirebaseConfig, buildFirestoreRules, friendlyFirebaseError } from '../src/local/firebaseConfig';
 import { encryptBackup, decryptBackup, isEncryptedBackup } from '../src/local/backupCrypto';
 import { buildEncryptedBackup, restoreBackupText } from '../src/local/backup';
 
@@ -850,6 +853,205 @@ async function main() {
   await test('session helper returns null without localStorage (no crash)', () => {
     setSessionUser(null);
     assert.equal(getDb().users.length > 0, true);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Firebase config & live-sync engine (mocked backend)]');
+
+  class FakeBackend implements SyncBackend {
+    server = new Map<string, Map<string, string>>();
+    subscribers = new Map<string, Set<(changes: SyncSnapshotChange[]) => void>>();
+    commits: SyncWriteOp[][] = [];
+    failNextCommit: any = null;
+    commitGate: Promise<void> | null = null;
+
+    seedServer(col: string, rec: any) {
+      let map = this.server.get(col);
+      if (!map) { map = new Map(); this.server.set(col, map); }
+      map.set(rec.id, JSON.stringify(rec));
+    }
+    serverGet(col: string, id: string): string | undefined {
+      return this.server.get(col)?.get(id);
+    }
+    serverHasCollection(col: string): boolean {
+      return this.server.has(col);
+    }
+    subscribe(col: string, onChanges: (changes: SyncSnapshotChange[]) => void, _onError: (e: unknown) => void): () => void {
+      let set = this.subscribers.get(col);
+      if (!set) { set = new Set(); this.subscribers.set(col, set); }
+      set.add(onChanges);
+      const map = this.server.get(col) || new Map<string, string>();
+      const changes: SyncSnapshotChange[] = Array.from(map.entries()).map(([id, payload]) => ({ type: 'added', id, payload }));
+      queueMicrotask(() => onChanges(changes));
+      return () => { set!.delete(onChanges); };
+    }
+    async commit(ops: SyncWriteOp[]): Promise<void> {
+      const gate = this.commitGate;
+      if (gate) await gate;
+      if (this.failNextCommit) { const e = this.failNextCommit; this.failNextCommit = null; throw e; }
+      this.commits.push(ops.map((o) => ({ ...o })));
+      for (const op of ops) {
+        let map = this.server.get(op.collection);
+        if (!map) { map = new Map(); this.server.set(op.collection, map); }
+        if (op.type === 'set') map.set(op.id, op.payload || ''); else map.delete(op.id);
+      }
+    }
+    remoteUpsert(col: string, id: string, rec: any) {
+      let map = this.server.get(col);
+      if (!map) { map = new Map(); this.server.set(col, map); }
+      const payload = JSON.stringify(rec);
+      const existed = map.has(id);
+      map.set(id, payload);
+      this.subscribers.get(col)?.forEach((cb) => cb([{ type: existed ? 'modified' : 'added', id, payload }]));
+    }
+    remoteDelete(col: string, id: string) {
+      const map = this.server.get(col);
+      if (!map) return;
+      map.delete(id);
+      this.subscribers.get(col)?.forEach((cb) => cb([{ type: 'removed', id }]));
+    }
+  }
+
+  const flush = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (cond: () => boolean, timeout = 3000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (cond()) return;
+      await flush(20);
+    }
+    throw new Error('waitFor timeout');
+  };
+
+  await test('Firebase config parser + security rules + error messages', async () => {
+    const pasted = '// copied from console\nconst firebaseConfig = {\n  apiKey: "AIza-test-key",\n  authDomain: "demo-cafe.firebaseapp.com",\n  projectId: "demo-cafe",\n  appId: "1:123:web:abc",\n};';
+    const parsed = parseFirebaseConfig(pasted);
+    assert.equal(parsed.projectId, 'demo-cafe');
+    assert.equal(parsed.apiKey, 'AIza-test-key');
+    assert.equal('projectId' in JSON.parse(JSON.stringify(parsed)), true);
+    await expectError(() => parseFirebaseConfig('nope'), 'Could not find');
+    await expectError(() => parseFirebaseConfig('{ "apiKey": "x" }'), 'missing');
+    const rules = buildFirestoreRules("uid-abc_123'evil");
+    assert.ok(rules.includes("request.auth.uid == 'uid-abc_123evil'"));
+    assert.ok(!rules.includes("'evil"));
+    assert.equal(friendlyFirebaseError({ code: 'auth/invalid-credential' }), 'Incorrect sync account email or password');
+    assert.ok(friendlyFirebaseError({ code: 'permission-denied' }).includes('Firestore rules'));
+  });
+
+  await resetDatabase();
+  const backend = new FakeBackend();
+  const syncMenu = getDb().menu_items[0];
+  const remoteMenu = { ...syncMenu, name: 'Remote Renamed Pizza', price: 999 };
+  backend.seedServer('menu_items', remoteMenu);
+  const remoteOrder: any = {
+    id: 'order_remote_1', orderNumber: 'ORD-20260101-00001', customerName: 'Remote Guest', customerPhone: null,
+    loyaltyCardCode: null, tableNumber: null, status: 'PREPARING', subtotal: 59, tax: 0, totalAmount: 59,
+    paymentMethod: 'CASH', paymentStatus: 'PAID', createdAt: '2026-01-01T01:00:00.000Z', updatedAt: '2026-01-01T01:00:00.000Z',
+    completedAt: null, orderType: 'DINE_IN', linkedOrderId: null, createdBy: 'Cashier User', deviceId: null, processedBy: 'Cashier User',
+    authorizedBy: null, discountAmount: 0, notes: null, paidAt: null, cashReceived: null, changeAmount: null, deliveryFee: 0, serviceFee: 0,
+  };
+  backend.seedServer('orders', remoteOrder);
+  const localCat = await categories.create({ name: 'Sync Test Cat', displayName: 'Sync Test Cat' });
+
+  let liveEngine: SyncEngine | null = null;
+  await test('initial sync: remote wins on first sync, local-only records are pushed', async () => {
+    liveEngine = new SyncEngine(backend, { projectId: 'proj-test', isOnline: () => true, debounceMs: 10 });
+    await liveEngine.start();
+    await waitFor(() => {
+      const s = liveEngine!.getStatus();
+      return s.pending === 0 && !s.initialLoading && !s.syncing;
+    }, 5000);
+    await flush(100);
+    assert.equal(getDb().menu_items.find((m) => m.id === syncMenu.id)!.name, 'Remote Renamed Pizza');
+    assert.equal(getDb().menu_items.find((m) => m.id === syncMenu.id)!.price, 999);
+    assert.ok(getDb().orders.some((o) => o.id === 'order_remote_1'));
+    const serverCat = backend.serverGet('categories', localCat.data.id);
+    assert.ok(serverCat && JSON.parse(serverCat).name === 'SYNC_TEST_CAT');
+    assert.equal(backend.serverHasCollection('users'), false, 'users must never be synced');
+    assert.equal(backend.serverHasCollection('uploads'), false);
+    assert.equal(backend.serverHasCollection('settings'), false);
+    assert.equal(liveEngine.getStatus().lastError, null);
+  });
+
+  await test('local edits and deletions push to backend', async () => {
+    backend.commits.length = 0;
+    await menuItems.update(syncMenu.id, { price: 321 });
+    liveEngine!.schedulePush(5);
+    await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":321'), 4000);
+    const tmp = await categories.create({ name: 'Temp Sync Cat', displayName: 'Temp Sync' });
+    liveEngine!.schedulePush(5);
+    await waitFor(() => !!backend.serverGet('categories', tmp.data.id), 4000);
+    await categories.remove(tmp.data.id);
+    liveEngine!.schedulePush(5);
+    await waitFor(() => !backend.serverGet('categories', tmp.data.id), 4000);
+  });
+
+  await test('remote updates and deletes apply locally', async () => {
+    const updated = { ...getDb().menu_items.find((m) => m.id === syncMenu.id)!, price: 456, name: 'Remote Updated Again' };
+    backend.remoteUpsert('menu_items', syncMenu.id, updated);
+    await waitFor(() => getDb().menu_items.find((m) => m.id === syncMenu.id)!.name === 'Remote Updated Again', 4000);
+    assert.equal(getDb().menu_items.find((m) => m.id === syncMenu.id)!.price, 456);
+    backend.remoteDelete('orders', 'order_remote_1');
+    await waitFor(() => !getDb().orders.some((o) => o.id === 'order_remote_1'), 4000);
+  });
+
+  await test('pending local write wins over a concurrent remote change', async () => {
+    let release!: () => void;
+    backend.commitGate = new Promise<void>((resolve) => { release = resolve; });
+    await menuItems.update(syncMenu.id, { price: 777 });
+    liveEngine!.schedulePush(5);
+    await flush(60);
+    assert.ok(liveEngine!.getStatus().pending >= 1, 'expected a pending local write');
+    const conflict = { ...getDb().menu_items.find((m) => m.id === syncMenu.id)!, price: 555, name: 'Remote Conflict' };
+    backend.remoteUpsert('menu_items', syncMenu.id, conflict);
+    await flush(60);
+    assert.equal(getDb().menu_items.find((m) => m.id === syncMenu.id)!.price, 777, 'local pending edit must not be overwritten');
+    backend.commitGate = null;
+    release();
+    await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":777'), 4000);
+    await waitFor(() => liveEngine!.getStatus().pending === 0, 3000);
+  });
+
+  await test('restart keeps shadow: offline edit syncs via 3-way merge; no-op restart pushes nothing', async () => {
+    liveEngine!.stop();
+    // Simulates an edit made offline / after the app closed before syncing
+    await menuItems.update(syncMenu.id, { price: 888 });
+    await flush(20);
+    backend.commits.length = 0;
+    const engine2 = new SyncEngine(backend, { projectId: 'proj-test', isOnline: () => true, debounceMs: 10 });
+    await engine2.start();
+    await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":888'), 5000);
+    await waitFor(() => { const s = engine2.getStatus(); return s.pending === 0 && !s.initialLoading && !s.syncing; }, 4000);
+    const pushedIds = backend.commits.flat().map((op) => op.collection + '/' + op.id);
+    assert.deepEqual(pushedIds, ['menu_items/' + syncMenu.id]);
+    engine2.stop();
+    backend.commits.length = 0;
+    const engine3 = new SyncEngine(backend, { projectId: 'proj-test', isOnline: () => true, debounceMs: 10 });
+    await engine3.start();
+    await waitFor(() => { const s = engine3.getStatus(); return s.pending === 0 && !s.initialLoading && !s.syncing; }, 4000);
+    await flush(100);
+    assert.equal(backend.commits.length, 0, 'no commits expected when local equals remote');
+    engine3.stop();
+  });
+
+  await test('failed push surfaces error, clears pending, and retries cleanly', async () => {
+    backend.commits.length = 0;
+    const eng = new SyncEngine(backend, {
+      projectId: 'proj-test',
+      isOnline: () => true,
+      debounceMs: 10,
+      formatError: (e: any) => String(e?.message || e),
+    });
+    await eng.start();
+    await waitFor(() => { const s = eng.getStatus(); return s.pending === 0 && !s.initialLoading && !s.syncing; }, 4000);
+    backend.failNextCommit = Object.assign(new Error('Missing or insufficient permissions'), { code: 'permission-denied' });
+    await menuItems.update(syncMenu.id, { price: 701 });
+    eng.schedulePush(10);
+    await waitFor(() => eng.getStatus().lastError === 'Missing or insufficient permissions', 4000);
+    assert.equal(eng.getStatus().pending, 0);
+    eng.schedulePush(10);
+    await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":701'), 4000);
+    assert.equal(eng.getStatus().lastError, null);
+    eng.stop();
   });
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

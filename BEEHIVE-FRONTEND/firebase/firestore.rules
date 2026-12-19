@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// BEEHIVE POS — Firestore Security Rules
+//
+// 1. Replace PASTE_YOUR_SYNC_UID_HERE with the UID of the dedicated Firebase
+//    Auth sync account (Firebase console → Authentication → Users).
+//    In the app: Settings → Live Sync → connect, then "Show Security Rules"
+//    displays these exact rules with your UID filled in.
+// 2. Paste the result into Firebase console → Firestore Database → Rules and
+//    press Publish.
+//
+// Only this UID can read or write BEEHIVE data. All other users (including
+// anyone who creates an account with your public API key) are denied.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == 'PASTE_YOUR_SYNC_UID_HERE';
+    }
+  }
+}
