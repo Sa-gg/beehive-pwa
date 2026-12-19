@@ -1,4 +1,4 @@
-// Local service test-suite: runs with fake-indexeddb + tsx (no browser needed).
+﻿// Local service test-suite: runs with fake-indexeddb + tsx (no browser needed).
 // Usage: npm run test:local
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
@@ -19,6 +19,8 @@ import * as dashboard from '../src/local/services/dashboard.service';
 import * as uploads from '../src/local/services/uploads.service';
 import * as settings from '../src/local/services/settings.service';
 import { setSessionUser } from '../src/local/session';
+import { encryptBackup, decryptBackup, isEncryptedBackup } from '../src/local/backupCrypto';
+import { buildEncryptedBackup, restoreBackupText } from '../src/local/backup';
 
 let passed = 0;
 let failed = 0;
@@ -805,6 +807,44 @@ async function main() {
     await importDatabase(JSON.stringify(legacy));
     assert.equal(getDb().users.length, 5, 'legacy backup users must be ignored');
     assert.equal(getDb().settings.managerPin, '8642', 'legacy backup PIN must be ignored');
+  });
+
+  await test('encrypted backups: AES-256-GCM round-trip, wrong passphrase and tampering rejected', async () => {
+    const menuItemsBefore = getDb().menu_items.length;
+    const plain = exportDatabase();
+    assert.equal(isEncryptedBackup(plain), false);
+    const encrypted = await buildEncryptedBackup('cafe-secret-pass');
+    assert.equal(isEncryptedBackup(encrypted), true);
+    assert.equal(encrypted.includes('beehive-pos-backup'), false, 'ciphertext must not leak plaintext');
+    assert.equal(encrypted.includes('ORD-'), false, 'ciphertext must not contain order numbers');
+    await expectError(() => encryptBackup(plain, 'short'), 'at least 8');
+    await expectError(() => decryptBackup(encrypted, 'wrong-passphrase'), 'Incorrect passphrase');
+    const env = JSON.parse(encrypted);
+    const last = env.data.slice(-4) === 'AAAA' ? 'BBBB' : 'AAAA';
+    env.data = env.data.slice(0, -4) + last;
+    await expectError(() => decryptBackup(JSON.stringify(env), 'cafe-secret-pass'));
+    const decrypted = await decryptBackup(encrypted, 'cafe-secret-pass');
+    const parsed = JSON.parse(decrypted);
+    assert.equal(parsed.format, 'beehive-pos-backup');
+    assert.equal(parsed.data.users, undefined);
+    assert.equal(parsed.data.menu_items.length, menuItemsBefore);
+  });
+
+  await test('restoreBackupText: encrypted backup requires passphrase and keeps local accounts', async () => {
+    const encrypted = await buildEncryptedBackup('another-pass-123');
+    const ordersBefore = getDb().orders.length;
+    await resetDatabase();
+    // What a reset device has right now (freshly seeded accounts) must be preserved by the restore
+    const usersOnDevice = getDb().users.map((u) => u.id).sort();
+    assert.equal(getDb().orders.length, 0);
+    await expectError(() => restoreBackupText(encrypted), 'passphrase');
+    await expectError(() => restoreBackupText(encrypted, 'wrong-passphrase'), 'Incorrect passphrase');
+    const res = await restoreBackupText(encrypted, 'another-pass-123');
+    assert.equal(res.encrypted, true);
+    assert.ok(res.restored > 0);
+    assert.equal(getDb().orders.length, ordersBefore);
+    const usersAfter = getDb().users.map((u) => u.id).sort();
+    assert.deepEqual(usersAfter, usersOnDevice, 'local accounts must be preserved');
   });
 
   await test('session helper returns null without localStorage (no crash)', () => {

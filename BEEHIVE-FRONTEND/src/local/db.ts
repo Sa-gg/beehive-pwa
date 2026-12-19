@@ -160,6 +160,16 @@ function postSync(msg: unknown): void {
   }
 }
 
+/** Notify same-tab listeners (e.g. cloud auto-backup) that data changed. */
+function notifyLocalChange(names: string[]): void {
+  if (!isBrowser()) return;
+  try {
+    window.dispatchEvent(new CustomEvent('beehive:local-change', { detail: { names } }));
+  } catch {
+    // ignore dispatch failures
+  }
+}
+
 async function reloadUploadsFromIdb(): Promise<void> {
   const uploads = await idbGetAll<UploadRecord>(UPLOAD_STORE);
   state.uploads = new Map(uploads.map((u) => [u.filename, u]));
@@ -239,11 +249,13 @@ export async function save(...names: CollectionName[]): Promise<void> {
     await idbPut(COLLECTION_STORE, (state as any)[name], name);
   }
   postSync({ type: 'collections', names });
+  notifyLocalChange(names);
 }
 
 export async function saveSettings(): Promise<void> {
   await idbPut(COLLECTION_STORE, state.settings, 'settings');
   postSync({ type: 'collections', names: ['settings'] });
+  notifyLocalChange(['settings']);
 }
 
 export async function saveMeta(): Promise<void> {
@@ -254,6 +266,7 @@ export async function saveUpload(upload: UploadRecord): Promise<void> {
   state.uploads.set(upload.filename, upload);
   await idbPut(UPLOAD_STORE, upload);
   postSync({ type: 'collections', names: ['uploads'] });
+  notifyLocalChange(['uploads']);
 }
 
 export async function deleteUpload(filename: string): Promise<void> {

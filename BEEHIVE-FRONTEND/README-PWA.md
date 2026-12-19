@@ -169,17 +169,67 @@ export a backup on the old device and import it on the new one
     `loyalty_transactions`, `settings`, `__meta__`)
   - object store `uploads` — image data URLs keyed by filename
 - **Settings → Local Data & Backup** (Admin/Manager):
-  - **Export Backup (.json)** — downloads the business data (orders, menu items, inventory,
+  - **Export Backup** — downloads the business data (orders, menu items, inventory,
     stock transactions, expenses, loyalty, settings, uploads). **Staff accounts (`users`,
     including password hashes) and the manager PIN are never included** in the file
-    (`"includesAccounts": false`).
-  - **Restore Backup** — imports a backup file (replaces local business data, then reloads).
-    It **never overwrites the device's staff accounts or manager PIN** — those always stay from
-    the current device. Older backup files that still contain `users`/`managerPin` are accepted
-    but those sections are ignored.
+    (`"includesAccounts": false`). If a backup passphrase is configured (see Cloud Backup), the
+    export is encrypted (`beehive-backup-YYYY-MM-DD.json.enc`); otherwise plaintext `.json`.
+  - **Restore Backup** — imports a backup file (plaintext or encrypted — prompts for the
+    passphrase when needed; replaces local business data, then reloads). It **never overwrites
+    the device's staff accounts or manager PIN** — those always stay from the current device.
+    Older backup files that still contain `users`/`managerPin` are accepted but those sections
+    are ignored.
   - **Reset to Default Data** — double-confirm; wipes data and re-seeds defaults.
 - Zustand UI preferences and the auth session remain in `localStorage` (`auth-storage`,
   `sidebarCollapsed`, etc.), just like before.
+
+---
+
+## Cloud Backup — Google Drive (free, encrypted, no server)
+
+**Settings → Cloud Backup — Google Drive** (Admin/Manager) connects the PWA to the owner's own
+Google Drive and automatically uploads **passphrase-encrypted** backups — no server/VPS and no
+third-party database.
+
+### One-time Google setup (~5 minutes, free)
+
+1. Go to `console.cloud.google.com` and create/select a project.
+2. **APIs & Services → Library** → search **Google Drive API** → **Enable**.
+3. **OAuth consent screen**: External · app name (e.g. BEEHIVE POS) · support email · add your
+   Google account as a **Test user** (or publish the app).
+4. **Credentials → Create credentials → OAuth client ID → Web application**.
+5. Under **Authorized JavaScript origins** add the app origin shown in the Settings card
+   (`https://beehive-pwa.netlify.app`, plus `http://localhost:5173` if testing locally).
+6. Copy the **Client ID** (not a secret) into the Settings card and choose a **backup passphrase**
+   (min 8 characters) → **Connect Google Drive**.
+
+### How it works
+
+- **Scope:** `drive.file` + `openid email` — the app can only see files it created itself, never
+  the rest of the Drive. Access tokens live in memory only and expire hourly; automatic backups
+  request a fresh token silently while the Google session is active.
+- **Storage:** snapshots are uploaded to the app-created folder **“BEEHIVE POS Backups”** named
+  `beehive-backup-<timestamp>.json.enc`; the newest **12** are kept, older ones are pruned.
+- **Encryption:** the full backup JSON (same content as manual export — no staff accounts, no
+  manager PIN) is encrypted in the browser with **AES-256-GCM**, key derived from the passphrase
+  via **PBKDF2-SHA256 (310,000 iterations, random salt)** before upload. The passphrase is stored
+  locally on the device so automatic backups can run — you need the same passphrase to restore on
+  another device.
+- **Automatic backup:** a snapshot uploads ~6 seconds after any order/stock/product/etc. change
+  (debounced), when the app comes back online, and on startup if the last backup is over 15
+  minutes old. **Backup Now** forces one.
+- **Restore Later / New Device:** connect Google Drive with the same Client ID + passphrase (or
+  use the same device) → **Restore Latest from Drive** (two-step confirm; requests the passphrase
+  if needed) → downloads the newest snapshot, decrypts it and restores business data. Local
+  staff accounts + manager PIN are preserved. Manual file restore also accepts the encrypted
+  `.json.enc` backup (asks for the passphrase).
+- **Offline behaviour:** backups queue while offline and upload when online; everything keeps
+  working offline. The Google authorization popup may be blocked inside the iOS home-screen app
+  — open the site in Safari to connect, then use Settings → Backup Now if automatic token
+  refresh is blocked.
+- **Note:** `staff accounts/PIN` are not in Drive; if the device is lost, install the PWA on a
+  new phone, sign in with the default seeded account (or set up staff again), connect Drive with
+  the same passphrase and restore — all business data comes back.
 
 ---
 
@@ -225,12 +275,12 @@ Run from `BEEHIVE-FRONTEND/`:
 | `npm run build` | Type-check (`tsc -b`) + production build + service worker generation |
 | `npm run preview` | Serve the production build locally (test PWA/offline) |
 | `npm run prepare:assets` | Regenerate optimized menu WebP images and PWA icons |
-| `npm run test:local` | Node test-suite for the local data layer/services (37 tests, uses `fake-indexeddb`) |
+| `npm run test:local` | Node test-suite for the local data layer/services (39 tests, uses `fake-indexeddb`) |
 | `npm run lint` | ESLint |
 
 ### Verification performed
 
-- `npm run test:local` — **37/37 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
+- `npm run test:local` — **39/39 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
   stock transactions, recipes & auto out-of-stock, variants/add-ons & price calculation, orders
   (numbering, stock deduction on completion, replenishment on void, merges, tab items), staff
   accountability attribution (`createdBy` / `processedBy`, payment attribution not overwritten by
@@ -245,6 +295,11 @@ Run from `BEEHIVE-FRONTEND/`:
   (Products 52 images), backup export → reset → restore (backup JSON verified to contain no
   `users`, no `managerPin`, no password data), **offline reload** (dashboard + orders + 51/51 POS
   images from cache), session persistence and invalid-login error handling.
+- Cloud backup flow tested end-to-end in headless Chromium with Google's APIs mocked: connect
+  (OAuth mock) → encrypted envelope uploaded (verified by decrypting; contains no plaintext and
+  no accounts) → auto-backup ~6s after a POS order (snapshot includes the order) → manual export
+  encrypted `.json.enc` → Backup Now → Reset → Restore Latest from Drive restores the order;
+  connection config persists across reset; zero console errors.
 - Live Netlify site verified: precache **13 entries in ~6 s**, "Offline Ready" toast, persistent
   profile cold-start offline; new order records `createdBy: "Admin User"`, order details show
   Taken By, Reports shows Cashier Accountability, and the downloaded backup has no `users`,

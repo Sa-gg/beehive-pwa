@@ -26,7 +26,10 @@ import {
 } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { toast } from '../../components/common/ToastNotification'
-import { exportDatabase, importDatabase, resetDatabase } from '../../../local/db'
+import { exportDatabase, resetDatabase } from '../../../local/db'
+import { buildEncryptedBackup, restoreBackupText } from '../../../local/backup'
+import { getCloudBackupConfig } from '../../../local/cloudBackup'
+import { CloudBackupCard } from '../../components/features/Admin/CloudBackupCard'
 
 // Toggle Switch Component
 const ToggleSwitch = ({ 
@@ -484,22 +487,29 @@ export const SettingsPage = () => {
   // ==========================================================================
   // Local data backup / restore / reset (data lives only on this device)
   // ==========================================================================
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
     try {
-      const json = exportDatabase()
+      const passphrase = getCloudBackupConfig().passphrase
+      const encrypted = !!(passphrase && passphrase.length >= 8)
+      const json = encrypted ? await buildEncryptedBackup(passphrase) : exportDatabase()
       const blob = new Blob([json], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `beehive-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `beehive-backup-${new Date().toISOString().slice(0, 10)}.${encrypted ? 'json.enc' : 'json'}`
       document.body.appendChild(a)
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      toast.success('Backup Downloaded', 'Keep this file safe — staff accounts and the manager PIN are not included')
-    } catch (error) {
+      toast.success(
+        'Backup Downloaded',
+        encrypted
+          ? 'Encrypted with your backup passphrase. Staff accounts and the manager PIN are not included.'
+          : 'Keep this file safe — staff accounts and the manager PIN are not included. Set a backup passphrase in Cloud Backup to encrypt exports.'
+      )
+    } catch (error: any) {
       console.error('Export failed:', error)
-      toast.error('Export Failed', 'Could not create the backup file')
+      toast.error('Export Failed', error?.message || 'Could not create the backup file')
     }
   }
 
@@ -510,8 +520,28 @@ export const SettingsPage = () => {
     setDataBusy(true)
     try {
       const text = await file.text()
-      const count = await importDatabase(text)
-      toast.success('Backup Restored', `Restored ${count} records. Reloading...`)
+      const storedPassphrase = getCloudBackupConfig().passphrase
+      let result
+      try {
+        result = await restoreBackupText(text, storedPassphrase || undefined)
+      } catch (err: any) {
+        const message = String(err?.message || '')
+        if (/passphrase/i.test(message)) {
+          const entered = window.prompt(
+            /incorrect/i.test(message)
+              ? 'Stored passphrase did not work. Enter the backup passphrase:'
+              : 'This backup is encrypted. Enter its passphrase to restore:'
+          )
+          if (!entered) throw new Error('Restore cancelled — no passphrase entered')
+          result = await restoreBackupText(text, entered)
+        } else {
+          throw err
+        }
+      }
+      toast.success(
+        'Backup Restored',
+        `Restored ${result.restored} records${result.encrypted ? ' (decrypted)' : ''}. Reloading...`
+      )
       setTimeout(() => window.location.reload(), 900)
     } catch (error: any) {
       console.error('Import failed:', error)
@@ -1250,6 +1280,8 @@ export const SettingsPage = () => {
                 )}
               </div>
             </div>
+
+            <CloudBackupCard />
           </div>
         )}
       </div>
