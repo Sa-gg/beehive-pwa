@@ -1,4 +1,5 @@
-import { api } from './axiosConfig';
+import { callLocal } from './localCall';
+import * as dashboardService from '../../local/services/dashboard.service';
 
 export interface DashboardStats {
   totalSales: number;
@@ -16,7 +17,6 @@ export interface DashboardResponse {
 
 export const dashboardApi = {
   async getStats(): Promise<DashboardResponse> {
-    const response = await api.get<DashboardResponse>('/api/dashboard/stats');
-    return response.data;
+    return callLocal(() => dashboardService.getStats());
   },
 };

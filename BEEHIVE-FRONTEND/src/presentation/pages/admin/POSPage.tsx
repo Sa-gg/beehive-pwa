@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../local/services/uploads.service';
 import { useState, useEffect, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AdminLayout } from '../../components/layout/AdminLayout'
@@ -116,14 +117,8 @@ export const POSPage = () => {
   const [processingItemIds, setProcessingItemIds] = useState<Set<string>>(new Set())
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null) => {
-    if (!imagePath) return null
-    if (imagePath.startsWith('http')) return imagePath
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-    return `${API_BASE_URL}${imagePath}`
-  }
-
-  // Function to refresh max servings data (accounts for cart items with shared ingredients)
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+// Function to refresh max servings data (accounts for cart items with shared ingredients)
   const refreshMaxServings = async (cartItems?: OrderItem[]) => {
     try {
       const items = cartItems || orderItems

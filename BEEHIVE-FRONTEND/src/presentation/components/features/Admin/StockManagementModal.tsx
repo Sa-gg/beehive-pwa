@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../../local/services/uploads.service';
 import React, { useState, useRef } from 'react';
 import { X, Plus, Minus, Edit, AlertTriangle, Upload, Trash2, Eye } from 'lucide-react';
 import { Button } from '@/presentation/components/common/ui/button';
@@ -43,14 +44,8 @@ export const StockManagementModal: React.FC<StockManagementModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null) => {
-    if (!imagePath) return null;
-    if (imagePath.startsWith('http')) return imagePath;
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-    return `${API_BASE_URL}${imagePath}`;
-  };
-
-  if (!isOpen) return null;
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+if (!isOpen) return null;
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

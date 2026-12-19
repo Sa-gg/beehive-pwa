@@ -1,6 +1,5 @@
-import { api } from './axiosConfig'
-
-const API_URL = '/api'
+import { callLocal } from './localCall';
+import * as customersService from '../../local/services/customers.service';
 
 export const UserRole = {
   CUSTOMER: 'CUSTOMER',
@@ -57,45 +56,31 @@ export interface CustomerStats {
 
 export const customersApi = {
   async getAll(filters?: CustomerFilters): Promise<Customer[]> {
-    const params = new URLSearchParams()
-    if (filters?.isActive !== undefined) {
-      params.append('isActive', String(filters.isActive))
-    }
-    if (filters?.search) {
-      params.append('search', filters.search)
-    }
-
-    const response = await api.get(`${API_URL}/customers?${params}`)
-    return response.data
+    return callLocal(async () => (await customersService.getAll(filters)) as unknown as Customer[]);
   },
 
   async getById(id: string): Promise<Customer> {
-    const response = await api.get(`${API_URL}/customers/${id}`)
-    return response.data
+    return callLocal(async () => (await customersService.getById(id)) as unknown as Customer);
   },
 
   async create(data: CreateCustomerDTO): Promise<Customer> {
-    const response = await api.post(`${API_URL}/customers`, data)
-    return response.data
+    return callLocal(async () => (await customersService.create(data)) as unknown as Customer);
   },
 
   async update(id: string, data: UpdateCustomerDTO): Promise<Customer> {
-    const response = await api.put(`${API_URL}/customers/${id}`, data)
-    return response.data
+    return callLocal(async () => (await customersService.update(id, data)) as unknown as Customer);
   },
 
   async delete(id: string): Promise<void> {
-    await api.delete(`${API_URL}/customers/${id}`)
+    return callLocal(() => customersService.remove(id));
   },
 
   async getStats(): Promise<CustomerStats> {
-    const response = await api.get(`${API_URL}/customers/stats`)
-    return response.data
+    return callLocal(() => customersService.getStats());
   },
 
   async addLoyaltyPoints(id: string, points: number): Promise<Customer> {
-    const response = await api.post(`${API_URL}/customers/${id}/loyalty`, { points })
-    return response.data
+    return callLocal(async () => (await customersService.addLoyaltyPoints(id, points)) as unknown as Customer);
   }
 }
 

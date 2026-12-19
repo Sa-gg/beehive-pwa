@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../local/services/uploads.service';
 import { useState, useEffect, useRef } from 'react'
 import { AdminLayout } from '../../components/layout/AdminLayout'
 import { Badge } from '../../components/common/ui/badge'
@@ -81,16 +82,8 @@ export const StockTransactionsPage = () => {
 
 
   // Get image URL helper
-  const getImageUrl = (imagePath: string | null | undefined) => {
-    if (!imagePath) return null
-    if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-      return imagePath
-    }
-    const backendUrl = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-    return `${backendUrl}${imagePath.startsWith('/') ? '' : '/'}${imagePath}`
-  }
-
-  // Handle image upload for edit mode
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+// Handle image upload for edit mode
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return

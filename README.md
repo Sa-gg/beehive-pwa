@@ -1,5 +1,18 @@
 # BEEHIVE POS System
 
+An offline-first **Progressive Web App (PWA)** point-of-sale system for café/restaurant management. It runs entirely on the device with **no backend or database server**: all data is stored in IndexedDB, it installs on phones like a native app, and it works offline.
+
+- **PWA source:** `BEEHIVE-FRONTEND/`
+- **Full PWA docs, local data/backup info, and Vercel deploy guide:** [BEEHIVE-FRONTEND/README-PWA.md](BEEHIVE-FRONTEND/README-PWA.md)
+- **Vercel settings:** Root Directory `BEEHIVE-FRONTEND` · Framework Vite · Build `npm run build` · Output `dist`
+- **Default logins:** `admin@beehive.com` / `manager@beehive.com` / `cashier@beehive.com` / `cook@beehive.com` — password `password123` (manager PIN `1234`)
+
+> The sections below document the original server edition (`BEEHIVE-BACKEND` + PostgreSQL). The backend files remain in this repository for reference but are **not required** by the PWA.
+
+---
+
+## Server Edition (original)
+
 A full-stack Point-of-Sale system for café/restaurant management, featuring an admin dashboard, order tracking, inventory, sales analytics, menu management, and staff accounts.
 
 ---

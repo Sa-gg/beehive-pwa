@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../../local/services/uploads.service';
 import { useState, useEffect } from 'react'
 import { X, Plus, Minus, Loader2, Package } from 'lucide-react'
 import { Button } from '../../common/ui/button'
@@ -86,14 +87,8 @@ export const AddonsVariantsModal = ({
   const [editQuantityValue, setEditQuantityValue] = useState('')
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null | undefined) => {
-    if (!imagePath) return null
-    if (imagePath.startsWith('http')) return imagePath
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-    return `${API_BASE_URL}${imagePath}`
-  }
-
-  // Fetch variants and add-ons when modal opens
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+// Fetch variants and add-ons when modal opens
   useEffect(() => {
     const doFetch = async () => {
       try {

@@ -1,4 +1,5 @@
-import { api } from './axiosConfig';
+import { callLocal } from './localCall';
+import * as categoriesService from '../../local/services/categories.service';
 
 export interface CategoryDTO {
   id: string;
@@ -50,54 +51,52 @@ export interface ApiResponse<T> {
 
 export const categoriesApi = {
   // Get all categories
-  getAll: async (includeInactive: boolean = false) => {
-    const params = new URLSearchParams();
-    if (includeInactive) params.append('includeInactive', 'true');
-    
-    const response = await api.get<ApiResponse<CategoryDTO[]>>(`/api/categories?${params}`);
-    return response.data;
+  getAll: async (includeInactive: boolean = false): Promise<ApiResponse<CategoryDTO[]>> => {
+    return callLocal(async () =>
+      (await categoriesService.getAll(includeInactive)) as unknown as ApiResponse<CategoryDTO[]>
+    );
   },
 
   // Get category by ID
-  getById: async (id: string) => {
-    const response = await api.get<ApiResponse<CategoryDTO>>(`/api/categories/${id}`);
-    return response.data;
+  getById: async (id: string): Promise<ApiResponse<CategoryDTO>> => {
+    return callLocal(async () =>
+      (await categoriesService.getById(id)) as unknown as ApiResponse<CategoryDTO>
+    );
   },
 
   // Create a new category
-  create: async (data: CreateCategoryDTO) => {
-    const response = await api.post<ApiResponse<CategoryDTO>>('/api/categories', data);
-    return response.data;
+  create: async (data: CreateCategoryDTO): Promise<ApiResponse<CategoryDTO>> => {
+    return callLocal(async () =>
+      (await categoriesService.create(data)) as unknown as ApiResponse<CategoryDTO>
+    );
   },
 
   // Update a category
-  update: async (id: string, data: UpdateCategoryDTO) => {
-    const response = await api.put<ApiResponse<CategoryDTO>>(`/api/categories/${id}`, data);
-    return response.data;
+  update: async (id: string, data: UpdateCategoryDTO): Promise<ApiResponse<CategoryDTO>> => {
+    return callLocal(async () =>
+      (await categoriesService.update(id, data)) as unknown as ApiResponse<CategoryDTO>
+    );
   },
 
   // Delete a category (soft delete by default)
-  delete: async (id: string, force: boolean = false) => {
-    const params = new URLSearchParams();
-    if (force) params.append('force', 'true');
-    
-    const response = await api.delete<ApiResponse<null>>(`/api/categories/${id}?${params}`);
-    return response.data;
+  delete: async (id: string, force: boolean = false): Promise<ApiResponse<null>> => {
+    return callLocal(async () =>
+      (await categoriesService.remove(id, force)) as unknown as ApiResponse<null>
+    );
   },
 
   // Reorder categories
   reorder: async (categoryOrders: Array<{ id: string; sortOrder: number }>) => {
-    // Backend expects categoryIds array, not categoryOrders object array
-    const categoryIds = categoryOrders.map(c => c.id);
-    const response = await api.post<ApiResponse<CategoryDTO[]>>('/api/categories/reorder', { 
-      categoryIds 
-    });
-    return response.data;
+    const categoryIds = categoryOrders.map((c) => c.id);
+    return callLocal(async () =>
+      (await categoriesService.reorder(categoryIds)) as unknown as ApiResponse<CategoryDTO[]>
+    );
   },
 
   // Get category with menu items
   getWithMenuItems: async (id: string) => {
-    const response = await api.get<ApiResponse<CategoryWithItemsDTO>>(`/api/categories/${id}/items`);
-    return response.data;
-  }
+    return callLocal(async () =>
+      (await categoriesService.getWithMenuItems(id)) as unknown as ApiResponse<CategoryWithItemsDTO>
+    );
+  },
 };

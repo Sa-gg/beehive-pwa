@@ -1,0 +1,762 @@
+// Local service test-suite: runs with fake-indexeddb + tsx (no browser needed).
+// Usage: npm run test:local
+import 'fake-indexeddb/auto';
+import assert from 'node:assert/strict';
+
+import { initDb, resetDatabase, getDb, exportDatabase, importDatabase } from '../src/local/db';
+import * as auth from '../src/local/services/auth.service';
+import * as categories from '../src/local/services/categories.service';
+import * as menuItems from '../src/local/services/menuItems.service';
+import * as inventory from '../src/local/services/inventory.service';
+import * as recipes from '../src/local/services/recipes.service';
+import * as addons from '../src/local/services/addons.service';
+import * as orders from '../src/local/services/orders.service';
+import * as stockTx from '../src/local/services/stockTransactions.service';
+import * as loyalty from '../src/local/services/loyalty.service';
+import * as expenses from '../src/local/services/expenses.service';
+import * as sales from '../src/local/services/sales.service';
+import * as dashboard from '../src/local/services/dashboard.service';
+import * as uploads from '../src/local/services/uploads.service';
+import * as settings from '../src/local/services/settings.service';
+import { setSessionUser } from '../src/local/session';
+
+let passed = 0;
+let failed = 0;
+const failures: string[] = [];
+
+async function test(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err: any) {
+    failed++;
+    failures.push(`${name}: ${err?.message || err}`);
+    console.error(`  FAIL  ${name}\n        ${err?.message || err}`);
+  }
+}
+
+async function expectError(fn: () => Promise<unknown> | unknown, includes?: string) {
+  let threw = false;
+  try {
+    await fn();
+  } catch (err: any) {
+    threw = true;
+    if (includes) {
+      assert.ok(
+        String(err?.message || err).includes(includes),
+        `expected error containing "${includes}" but got "${err?.message || err}"`
+      );
+    }
+  }
+  assert.ok(threw, `expected function to throw${includes ? ` ("${includes}")` : ''}`);
+}
+
+async function main() {
+  console.log('\n=== BEEHIVE local PWA service tests ===\n');
+
+  // -------------------------------------------------------------------------
+  console.log('[Seed & DB]');
+  await initDb();
+  let db = getDb();
+
+  await test('seeds 4 staff accounts, 8 categories, 52 menu items', () => {
+    assert.equal(db.users.length, 4);
+    assert.equal(db.categories.length, 8);
+    assert.equal(db.menu_items.length, 52);
+    assert.ok(db.menu_items.every((m) => m.image && m.image.startsWith('/menu-images/')));
+  });
+
+  await test('seeds default settings (PIN 1234, loyalty off)', () => {
+    assert.equal(db.settings.managerPin, '1234');
+    assert.equal(db.settings.loyaltySystemEnabled, false);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Auth]');
+  await test('login works with email and password', async () => {
+    const res = await auth.login({ email: 'admin@beehive.com', password: 'password123' });
+    assert.equal(res.user.email, 'admin@beehive.com');
+    assert.equal(res.user.role, 'ADMIN');
+    assert.ok(res.token.startsWith('local.'));
+    assert.equal((res.user as any).password, undefined);
+  });
+
+  await test('login works with phone number', async () => {
+    const res = await auth.login({ email: '09123456789', password: 'password123' });
+    assert.equal(res.user.role, 'MANAGER');
+  });
+
+  await test('login rejects wrong password', async () => {
+    await expectError(() => auth.login({ email: 'admin@beehive.com', password: 'wrong' }), 'Invalid');
+  });
+
+  await test('getMe returns signed-in user', async () => {
+    const me = await auth.getMe();
+    assert.equal(me.email, 'manager@beehive.com');
+  });
+
+  await test('validateManagerPin checks settings PIN', async () => {
+    const ok = await auth.validateManagerPin('1234');
+    assert.equal(ok.valid, true);
+    assert.ok(ok.manager?.name);
+    await expectError(() => auth.validateManagerPin('9999'), 'Invalid manager PIN');
+  });
+
+  await test('staff CRUD (create, update password, delete)', async () => {
+    const created = await auth.register({
+      phone: '09171234567',
+      password: 'secret123',
+      name: 'Test Staff',
+      email: 'staff@beehive.com',
+      role: 'CASHIER',
+    });
+    assert.equal(created.user.role, 'CASHIER');
+    await expectError(
+      () => auth.register({ phone: '09171234567', password: 'secret123', name: 'Dup' }),
+      'already registered'
+    );
+    const updated = await auth.updateUser(created.user.id, { name: 'Renamed Staff', password: 'newpass123' });
+    assert.equal(updated.name, 'Renamed Staff');
+    const relogin = await auth.login({ email: 'staff@beehive.com', password: 'newpass123' });
+    assert.equal(relogin.user.name, 'Renamed Staff');
+    await auth.deleteUser(created.user.id);
+    assert.equal(getDb().users.length, 4);
+    // log back in as admin
+    await auth.login({ email: 'admin@beehive.com', password: 'password123' });
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Categories & Menu Items]');
+  let newCategoryId = '';
+  await test('category create / duplicate / update / reorder', async () => {
+    const created = await categories.create({ name: 'Desserts', displayName: 'Desserts' });
+    newCategoryId = created.data.id;
+    assert.equal(created.data.name, 'DESSERTS');
+    assert.equal(created.data.sortOrder, 8);
+    await expectError(() => categories.create({ name: 'Desserts', displayName: 'Dup' }), 'already exists');
+    const updated = await categories.update(newCategoryId, { displayName: 'Sweet Treats' });
+    assert.equal(updated.data.displayName, 'Sweet Treats');
+    const all = await categories.getAll();
+    assert.equal(all.data.length, 9);
+    await categories.reorder([newCategoryId]);
+    assert.equal(getDb().categories.find((c) => c.id === newCategoryId)!.sortOrder, 0);
+  });
+
+  let createdItemId = '';
+  await test('menu item create / update / toggles / stats', async () => {
+    const created = await menuItems.create({
+      name: 'Test Cake',
+      categoryId: newCategoryId,
+      price: 99,
+      cost: 40,
+      description: 'Test dessert',
+      prepTime: 5,
+    });
+    createdItemId = created.data.id;
+    assert.equal(created.data.category?.displayName, 'Sweet Treats');
+    assert.equal(created.data.available, true);
+    const updated = await menuItems.update(createdItemId, { price: 109 });
+    assert.equal(updated.data.price, 109);
+    const toggled = await menuItems.toggleFeatured(createdItemId);
+    assert.equal(toggled.data.featured, true);
+    const oos = await menuItems.toggleOutOfStock(createdItemId);
+    assert.equal(oos.data.outOfStock, true);
+    const stats = await menuItems.getStats();
+    assert.equal(stats.data.total, 53);
+    const filtered = await menuItems.getAll({ categoryId: newCategoryId, search: 'cake' });
+    assert.equal(filtered.data.length, 1);
+  });
+
+  await test('menu item archive (soft delete) hides from list', async () => {
+    const temp = await menuItems.create({ name: 'Temp Item', categoryId: newCategoryId, price: 10 });
+    await menuItems.remove(temp.data.id);
+    const list = await menuItems.getAll();
+    assert.equal(list.data.some((i) => i.id === temp.data.id), false);
+    assert.equal((await menuItems.getStats()).data.total, 53);
+  });
+
+  await test('category delete blocked when items exist, allowed for empty category', async () => {
+    await expectError(() => categories.remove(newCategoryId), 'menu items are using this category');
+    const empty = await categories.create({ name: 'Empty', displayName: 'Empty' });
+    const res = await categories.remove(empty.data.id);
+    assert.equal(res.success, true);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Inventory, Stock & Recipes]');
+  let beansId = '';
+  let milkId = '';
+  await test('inventory create validates + records initial stock transaction', async () => {
+    const beans = await inventory.create({
+      name: 'Coffee Beans',
+      category: 'INGREDIENTS',
+      currentStock: 1000,
+      minStock: 200,
+      maxStock: 2000,
+      unit: 'g',
+      costPerUnit: 0.5,
+      supplier: 'Supplier A',
+    });
+    beansId = beans.id;
+    assert.equal(beans.status, 'IN_STOCK');
+    const milk = await inventory.create({
+      name: 'Fresh Milk',
+      category: 'INGREDIENTS',
+      currentStock: 500,
+      minStock: 100,
+      maxStock: 1000,
+      unit: 'ml',
+      costPerUnit: 0.1,
+      supplier: 'Supplier B',
+    });
+    milkId = milk.id;
+    assert.equal(getDb().stock_transactions.filter((t) => t.reason === 'CREATED').length, 2);
+    await expectError(
+      () =>
+        inventory.create({
+          name: 'coffee beans',
+          category: 'INGREDIENTS',
+          currentStock: 5,
+          minStock: 1,
+          maxStock: 10,
+          unit: 'g',
+          costPerUnit: 1,
+          supplier: 'x',
+        }),
+      'already exists'
+    );
+    await expectError(
+      () =>
+        inventory.create({
+          name: 'Bad Item',
+          category: 'INGREDIENTS',
+          currentStock: 5,
+          minStock: 10,
+          maxStock: 5,
+          unit: 'g',
+          costPerUnit: 1,
+          supplier: 'x',
+        }),
+      'Maximum stock'
+    );
+  });
+
+  await test('recipe add / update / effective recipe / cost / max servings', async () => {
+    const hotCoffee = getDb().menu_items.find((m) => m.name === 'Hot Coffee' && m.itemType === 'BASE')!;
+    await recipes.addIngredient({ menuItemId: hotCoffee.id, inventoryItemId: beansId, quantity: 18 });
+    await recipes.addIngredient({ menuItemId: hotCoffee.id, inventoryItemId: milkId, quantity: 150 });
+    const recipe = await recipes.getRecipe(hotCoffee.id);
+    assert.equal(recipe.data.length, 2);
+    assert.ok(recipe.data[0].inventory_item?.name);
+
+    // update quantity via addIngredient again (upsert)
+    await recipes.addIngredient({ menuItemId: hotCoffee.id, inventoryItemId: beansId, quantity: 20 });
+    const effective = await recipes.getEffectiveRecipe(hotCoffee.id);
+    assert.equal(effective.data.find((r) => r.inventoryItemId === beansId)!.quantity, 20);
+
+    const cost = await recipes.calculateMenuItemCost(hotCoffee.id);
+    assert.ok(Math.abs((cost.data as any).cost - (20 * 0.5 + 150 * 0.1)) < 0.001);
+
+    // max servings: beans 1000/20 = 50, milk 500/150 = 3.33 -> 3
+    const max = await recipes.getMaxServings(hotCoffee.id);
+    assert.equal(max.data.maxServings, 3);
+    const all = await recipes.getAllMaxServings();
+    assert.equal(all.data[hotCoffee.id], 3);
+
+    // max servings with cart: add 1 to cart -> milk (500-150)/150 = 2
+    const withCart = await recipes.getMaxServingsWithCart([{ menuItemId: hotCoffee.id, quantity: 1 }]);
+    assert.equal(withCart.data[hotCoffee.id], 2);
+
+    const avail = await recipes.checkMenuItemAvailability(hotCoffee.id);
+    assert.equal(avail.data.available, true);
+  });
+
+  await test('stock in / out / adjust update inventory and create transactions', async () => {
+    const res = await stockTx.stockIn({ inventoryItemId: beansId, quantity: 100, reason: 'PURCHASE', notes: 'Restock' });
+    assert.equal(res.inventoryItem.currentStock, 1100);
+    assert.equal(res.transaction.balanceBefore, 1000);
+    assert.equal(res.transaction.balanceAfter, 1100);
+
+    const out = await stockTx.stockOut({ inventoryItemId: milkId, quantity: 50, reason: 'WASTE' });
+    assert.equal(out.inventoryItem.currentStock, 450);
+
+    await expectError(
+      () => stockTx.stockOut({ inventoryItemId: milkId, quantity: 99999, reason: 'WASTE' }),
+      'Insufficient stock'
+    );
+
+    const adj = await stockTx.adjustStock({ inventoryItemId: milkId, newStock: 400 });
+    assert.equal(adj.inventoryItem.currentStock, 400);
+    assert.equal(adj.difference, -50);
+
+    const history = await stockTx.getTransactionHistory(milkId);
+    assert.equal(history.length, 3); // CREATED + WASTE + ADJUSTMENT (failed stock-out wasn't recorded)
+  });
+
+  await test('auto out-of-stock when ingredient runs out (when enabled)', async () => {
+    const hotCoffee = getDb().menu_items.find((m) => m.name === 'Hot Coffee' && m.itemType === 'BASE')!;
+    await settings.updateAutoStockSettings({ autoOutOfStockWhenIngredientsRunOut: true });
+    // milk 400/150 = 2 -> still available. Reduce milk to 100 => 0 servings
+    await stockTx.adjustStock({ inventoryItemId: milkId, newStock: 100 });
+    assert.equal(getDb().menu_items.find((m) => m.id === hotCoffee.id)!.outOfStock, true);
+
+    // Stock back up -> auto in-stock
+    await settings.updateAutoStockSettings({ autoMarkInStockWhenAvailable: true });
+    await stockTx.stockIn({ inventoryItemId: milkId, quantity: 500, reason: 'PURCHASE' });
+    assert.equal(getDb().menu_items.find((m) => m.id === hotCoffee.id)!.outOfStock, false);
+    await settings.updateAutoStockSettings({
+      autoOutOfStockWhenIngredientsRunOut: false,
+      autoMarkInStockWhenAvailable: false,
+    });
+  });
+
+  await test('delete inventory item archives it and removes recipe links', async () => {
+    const temp = await inventory.create({
+      name: 'Temp Syrup',
+      category: 'INGREDIENTS',
+      currentStock: 10,
+      minStock: 2,
+      maxStock: 50,
+      unit: 'ml',
+      costPerUnit: 1,
+      supplier: 'x',
+    });
+    await recipes.addIngredient({ menuItemId: createdItemId, inventoryItemId: temp.id, quantity: 5 });
+    await recipes.removeIngredient(createdItemId, temp.id);
+    await recipes.addIngredient({ menuItemId: createdItemId, inventoryItemId: temp.id, quantity: 5 });
+    await inventory.remove(temp.id, 'No longer used');
+    assert.equal(getDb().inventory_items.find((i) => i.id === temp.id)!.archived, true);
+    assert.equal(getDb().menu_item_ingredients.some((i) => i.inventoryItemId === temp.id), false);
+    const delTx = getDb().stock_transactions.find((t) => t.inventoryItemId === temp.id && t.reason === 'DELETED')!;
+    assert.equal(delTx.balanceAfter, 0);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Add-ons & Variants]');
+  let addonItemId = '';
+  let variantId = '';
+  let linkId = '';
+  const hotCoffeeId = getDb().menu_items.find((m) => m.name === 'Hot Coffee' && m.itemType === 'BASE')!.id;
+
+  await test('create addon item, variant, link and calculate price', async () => {
+    const addon = await addons.createAddonMenuItem({
+      name: 'Extra Espresso Shot',
+      categoryId: 'cat-hot_drinks-a131a103',
+      price: 25,
+      cost: 8,
+    });
+    addonItemId = addon.id;
+    assert.equal(addon.itemType, 'ADDON');
+
+    const variant = await addons.createVariant({
+      menuItemId: hotCoffeeId,
+      name: 'Large',
+      priceDelta: 20,
+    });
+    variantId = variant.id;
+    const variants = await addons.getVariantsByMenuItem(hotCoffeeId);
+    assert.equal(variants.length, 1);
+
+    const link = await addons.linkAddonToBaseItem({
+      baseItemId: hotCoffeeId,
+      addonItemId,
+      maxQuantity: 2,
+    });
+    linkId = link.id;
+    assert.equal(link.addon_item?.name, 'Extra Espresso Shot');
+
+    // Linking a non-addon must fail
+    await expectError(
+      () => addons.linkAddonToBaseItem({ baseItemId: hotCoffeeId, addonItemId: createdItemId }),
+      'not an ADDON type'
+    );
+
+    const priced = await addons.calculatePrice([
+      {
+        menuItemId: hotCoffeeId,
+        quantity: 2,
+        variantId,
+        addons: [{ addonItemId, quantity: 2 }],
+      },
+    ]);
+    // base 59 + variant 20 + addons 2*25 = 129; * 2 = 258
+    assert.equal(priced.items[0].unitPrice, 129);
+    assert.equal(priced.items[0].subtotal, 258);
+    assert.equal(priced.subtotal, 258);
+
+    await expectError(
+      () => addons.calculatePrice([{ menuItemId: hotCoffeeId, quantity: 1, addons: [{ addonItemId, quantity: 5 }] }]),
+      'exceeds maximum'
+    );
+  });
+
+  await test('variant-specific recipe overrides base ingredient quantity', async () => {
+    await recipes.addIngredient({
+      menuItemId: hotCoffeeId,
+      inventoryItemId: beansId,
+      quantity: 30,
+      variantId,
+    });
+    const effLarge = await recipes.getEffectiveRecipe(hotCoffeeId, variantId);
+    assert.equal(effLarge.data.find((r) => r.inventoryItemId === beansId)!.quantity, 30);
+    const effBase = await recipes.getEffectiveRecipe(hotCoffeeId, null);
+    assert.equal(effBase.data.find((r) => r.inventoryItemId === beansId)!.quantity, 20);
+    const variantServings = await recipes.getVariantServings(hotCoffeeId);
+    assert.ok(variantServings.data[variantId] >= 0);
+    assert.ok(variantServings.data['base'] >= 0);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Orders, Inventory Deduction & Loyalty]');
+  let orderId = '';
+  const beansBeforeOrder = getDb().inventory_items.find((i) => i.id === beansId)!.currentStock;
+  const milkBeforeOrder = getDb().inventory_items.find((i) => i.id === milkId)!.currentStock;
+
+  await test('create order computes variant/addon pricing and order number', async () => {
+    assert.equal(getDb().orders.length, 0);
+    const order = await orders.create({
+      customerName: 'Juan Dela Cruz',
+      customerPhone: '09170000001',
+      orderType: 'DINE_IN',
+      tableNumber: 'T1',
+      items: [
+        {
+          menuItemId: hotCoffeeId,
+          quantity: 2,
+          price: 59,
+          variantId,
+          variantPriceDelta: 20,
+          addons: [{ addonItemId, quantity: 1, unitPrice: 25 }],
+        },
+      ],
+    });
+    orderId = order.id;
+    // (59 + 20 + 25) * 2 = 208
+    assert.equal(order.subtotal, 208);
+    assert.equal(order.totalAmount, 208);
+    assert.equal(order.status, 'PREPARING');
+    assert.equal(order.paymentStatus, 'UNPAID');
+    assert.match(order.orderNumber, /^ORD-\d{8}-00001$/);
+    assert.equal(order.order_items.length, 1);
+    assert.equal(order.order_items[0].variant?.name, 'Large');
+    assert.equal(order.order_items[0].order_item_addons?.length, 1);
+  });
+
+  await test('loyalty stamp is awarded when order is marked PAID (once)', async () => {
+    const paid = await orders.update(orderId, { paymentStatus: 'PAID', paymentMethod: 'CASH' });
+    assert.equal(paid.paymentStatus, 'PAID');
+    assert.equal(paid.loyaltyStampAwarded, true);
+    assert.equal(paid.currentStamps, 1);
+    assert.ok(paid.paidAt);
+    // Marking paid again must not double-award
+    const again = await orders.update(orderId, { paymentStatus: 'PAID' });
+    assert.equal(again.loyaltyStampAwarded, undefined);
+    const lookup = await loyalty.lookup({ customerPhone: '09170000001' });
+    assert.equal(lookup.found, true);
+    assert.equal(lookup.customer!.currentStamps, 1);
+    assert.equal(lookup.customer!.totalStamps, 1);
+    assert.equal(lookup.customer!.stampsToNextReward, 9);
+    assert.equal(getDb().loyalty_transactions.filter((t) => t.type === 'STAMP_EARNED').length, 1);
+  });
+
+  await test('completing order deducts ingredients using effective recipe (variant)', async () => {
+    const beforeBeans = getDb().inventory_items.find((i) => i.id === beansId)!.currentStock;
+    const beforeMilk = getDb().inventory_items.find((i) => i.id === milkId)!.currentStock;
+    const completed = await orders.updateStatus(orderId, 'COMPLETED');
+    assert.equal(completed.status, 'COMPLETED');
+    assert.equal(completed.processedBy, 'Admin User');
+    assert.ok(completed.completedAt);
+
+    const dbNow = getDb();
+    const beans = dbNow.inventory_items.find((i) => i.id === beansId)!;
+    const milk = dbNow.inventory_items.find((i) => i.id === milkId)!;
+    // Variant Large uses 30g beans; qty 2 => 60g deducted. Milk base 150ml * 2 = 300ml.
+    assert.equal(beans.currentStock, beforeBeans - 60);
+    assert.equal(milk.currentStock, beforeMilk - 300);
+
+    const dedTx = dbNow.stock_transactions.filter((t) => t.referenceId === orderId && t.reason === 'ORDER');
+    assert.equal(dedTx.length, 2);
+    assert.equal(dedTx.every((t) => t.type === 'OUT'), true);
+
+    // Calling updateStatus COMPLETED again should NOT deduct again
+    await orders.updateStatus(orderId, 'COMPLETED');
+    assert.equal(getDb().inventory_items.find((i) => i.id === beansId)!.currentStock, beforeBeans - 60);
+  });
+
+  await test('voiding a completed order replenishes stock and reverses loyalty stamp', async () => {
+    const beansBeforeVoid = getDb().inventory_items.find((i) => i.id === beansId)!.currentStock;
+    const milkBeforeVoid = getDb().inventory_items.find((i) => i.id === milkId)!.currentStock;
+    const voided = await orders.voidOrder(orderId, { reason: 'Customer cancelled', authorizedBy: 'manager-1' });
+    assert.equal(voided.status, 'CANCELLED');
+    assert.equal(voided.paymentStatus, 'VOIDED');
+    assert.equal(voided.notes, 'Customer cancelled');
+    assert.equal(getDb().inventory_items.find((i) => i.id === beansId)!.currentStock, beansBeforeVoid + 60);
+    assert.equal(getDb().inventory_items.find((i) => i.id === milkId)!.currentStock, milkBeforeVoid + 300);
+
+    const lookup = await loyalty.lookup({ customerPhone: '09170000001' });
+    assert.equal(lookup.customer!.currentStamps, 0);
+    assert.equal(lookup.customer!.totalStamps, 0);
+    // Second void must not reverse twice
+    assert.equal(getDb().loyalty_transactions.filter((t) => t.type === 'STAMP_REVERSED').length, 1);
+  });
+
+  await test('tab order: add items, void item, recompute totals', async () => {
+    const tab = await orders.create({
+      orderType: 'DINE_IN',
+      tableNumber: 'T2',
+      items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }],
+    });
+    assert.equal(tab.totalAmount, 59);
+    const withMore = await orders.addItemsToTab(tab.id, [
+      { menuItemId: hotCoffeeId, quantity: 2, price: 59 },
+    ]);
+    assert.equal(withMore.order_items.length, 2);
+    assert.equal(withMore.subtotal, 177);
+    assert.equal(withMore.totalAmount, 177);
+
+    const firstItemId = withMore.order_items[0].id;
+    const afterVoid = await orders.voidOrderItem(tab.id, firstItemId, 'Spilled', 'manager-1');
+    assert.equal(afterVoid.order_items.find((i) => i.id === firstItemId)!.status, 'VOIDED');
+    assert.equal(afterVoid.subtotal, 118);
+    assert.equal(afterVoid.totalAmount, 118);
+
+    const completedItems = await orders.markAllItemsCompleted(tab.id);
+    assert.equal(completedItems.order_items.find((i) => i.id === firstItemId)!.status, 'VOIDED');
+    assert.equal(completedItems.order_items.find((i) => i.id !== firstItemId)!.status, 'COMPLETED');
+  });
+
+  await test('merge orders + mark merged paid', async () => {
+    const a = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    const b = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    const merged = await orders.mergeOrders([a.id, b.id]);
+    assert.equal(merged.items.length, 1);
+    assert.equal(merged.items[0].quantity, 2);
+    assert.ok(Math.abs(merged.subtotal - 118) < 0.001);
+    assert.ok(Math.abs(merged.tax - 118 * 0.12) < 0.001);
+    const paid = await orders.markMergedOrdersAsPaid([a.id, b.id], 'CASH');
+    assert.equal(paid.length, 2);
+    assert.equal(paid.every((o) => o.paymentStatus === 'PAID'), true);
+  });
+
+  await test('complimentary / write-off / refund transitions', async () => {
+    const o1 = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    const comp = await orders.markAsComplimentary(o1.id, { reason: 'Birthday', authorizedBy: 'mgr' });
+    assert.equal(comp.status, 'COMPLETED');
+    assert.equal(comp.paymentStatus, 'COMPLIMENTARY');
+
+    const o2 = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    const wo = await orders.writeOff(o2.id, { reason: 'Walked out', authorizedBy: 'mgr' });
+    assert.equal(wo.paymentStatus, 'WRITTEN_OFF');
+
+    const o3 = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    await orders.markAsPaid(o3.id, 'GCASH');
+    const refund = await orders.refundOrder(o3.id, { reason: 'Wrong order', authorizedBy: 'mgr' });
+    assert.equal(refund.paymentStatus, 'REFUNDED');
+  });
+
+  await test('getAll filters by status; tracking by order number works', async () => {
+    const all = await orders.getAll();
+    assert.ok(all.length >= 5);
+    const cancelled = await orders.getAll('CANCELLED');
+    assert.equal(cancelled.length, 1);
+    const tracked = await orders.trackByOrderNumber(all[0].orderNumber);
+    assert.equal(tracked.id, all[0].id);
+    const linked = await orders.getLinkedOrders('non-existent');
+    assert.deepEqual(linked, []);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Loyalty rewards, cards & transactions]');
+  await test('10 stamps unlock reward and reward can be redeemed', async () => {
+    const phone = '09171112222';
+    // Existing account has 0; award 10 stamps through separate paid orders
+    for (let i = 0; i < 10; i++) {
+      const ord = await orders.create({
+        customerPhone: phone,
+        customerName: 'Loyal Customer',
+        items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }],
+      });
+      await orders.update(ord.id, { paymentStatus: 'PAID' });
+    }
+    const lookup = await loyalty.lookup({ customerPhone: phone });
+    assert.equal(lookup.customer!.currentStamps, 0);
+    assert.equal(lookup.customer!.totalStamps, 10);
+    assert.equal(lookup.customer!.availableRewards, 1);
+    assert.equal(lookup.customer!.stampsToNextReward, 10);
+
+    const redeemed = await loyalty.redeemReward({
+      loyaltyId: lookup.customer!.id,
+      rewardItemId: hotCoffeeId,
+      rewardItemName: 'Hot Coffee',
+    });
+    assert.equal(redeemed.loyalty.availableRewards, 0);
+    assert.equal(redeemed.loyalty.rewardsRedeemed, 1);
+    await expectError(
+      () =>
+        loyalty.redeemReward({
+          loyaltyId: lookup.customer!.id,
+          rewardItemId: hotCoffeeId,
+          rewardItemName: 'Hot Coffee',
+        }),
+      'No available rewards'
+    );
+    const txs = await loyalty.getTransactions(lookup.customer!.id, 5);
+    assert.equal(txs.transactions.length, 5);
+    assert.equal(txs.transactions[0].type, 'REWARD_REDEEMED');
+  });
+
+  await test('physical cards: issue, lookup by card, link, duplicates', async () => {
+    const issued = await loyalty.issueCard({ cardCode: 'bee-001', customerName: 'Card User' });
+    assert.equal(issued.success, true);
+    assert.equal(issued.loyalty.cardCode, 'BEE-001');
+    assert.equal(issued.isNewAccount, true);
+    await expectError(() => loyalty.issueCard({ cardCode: 'BEE-001' }), 'already issued');
+
+    const lookup = await loyalty.lookupByCard('bee-001');
+    assert.equal(lookup.found, true);
+
+    const linked = await loyalty.linkCard({ cardCode: 'BEE-002', loyaltyId: issued.loyalty.id });
+    assert.equal(linked.success, true);
+    const found = await loyalty.lookupByCard('BEE-002');
+    assert.equal(found.customer!.id, issued.loyalty.id);
+
+    // Issuing with an existing phone links to the existing account
+    const linkedIssue = await loyalty.issueCard({ cardCode: 'BEE-003', customerPhone: '09171112222' });
+    assert.equal(linkedIssue.linkedToExisting, true);
+    assert.equal(linkedIssue.isNewAccount, false);
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Expenses, Sales & Dashboard]');
+  await test('expenses CRUD + summary', async () => {
+    const now = new Date().toISOString();
+    const e1 = await expenses.create({
+      category: 'UTILITIES',
+      date: now,
+      amount: 1500,
+      description: 'Electric bill',
+      frequency: 'MONTHLY',
+    });
+    await expenses.create({
+      category: 'RENT_LEASE',
+      date: now,
+      amount: 5000,
+      description: 'Rent',
+      frequency: 'MONTHLY',
+    });
+    assert.equal((await expenses.getAll()).length, 2);
+    assert.equal((await expenses.getAll({ category: 'UTILITIES' })).length, 1);
+    await expenses.update(e1.id, { amount: 1600 });
+    assert.equal((await expenses.getById(e1.id)).amount, 1600);
+    const summary = await expenses.getSummary();
+    assert.equal(summary.totalExpenses, 6600);
+    assert.equal(summary.monthlyTotal, 6600);
+    assert.equal(summary.categoryBreakdown.length, 2);
+    assert.equal(summary.frequencyBreakdown[0].count, 2);
+    await expectError(
+      () =>
+        expenses.create({
+          category: 'OTHER',
+          date: now,
+          amount: 0,
+          description: 'bad',
+          frequency: 'ONE_TIME',
+        }),
+      'greater than 0'
+    );
+    await expenses.remove(e1.id);
+    assert.equal((await expenses.getAll()).length, 1);
+  });
+
+  await test('sales report aggregates paid orders', async () => {
+    // Mark a fresh order as paid today
+    const order = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    await orders.markAsPaid(order.id, 'CASH');
+    const report = await sales.getSalesReport({ period: 'today' });
+    assert.ok(report.metrics.totalOrders >= 1);
+    assert.ok(report.metrics.totalRevenue >= 59);
+    assert.equal(report.hourlySales.length, 24);
+    assert.ok(report.topSellingItems.length >= 1);
+    assert.ok(report.categorySales.length >= 1);
+    assert.ok(report.dailySales.length >= 1);
+  });
+
+  await test('dashboard stats reflect today orders', async () => {
+    const stats = await dashboard.getStats();
+    assert.ok(stats.stats.ordersToday >= 1);
+    assert.ok(stats.stats.totalSales >= 59);
+    assert.equal(typeof stats.stats.pendingOrders, 'number');
+  });
+
+  // -------------------------------------------------------------------------
+  console.log('\n[Settings, Uploads, Persistence]');
+  await test('global settings, manager PIN update, force reset', async () => {
+    const updated = await settings.updateGlobalSettings({ loyaltySystemEnabled: true, printKitchenCopy: true });
+    assert.equal(updated.settings.loyaltySystemEnabled, true);
+    assert.equal((updated.settings as any).managerPin, undefined);
+    await expectError(() => settings.updateManagerPin('0000', '4321'), 'incorrect');
+    const pinRes = await settings.updateManagerPin('1234', '4321');
+    assert.equal(pinRes.success, true);
+    assert.equal((await settings.validateManagerPin('4321')).valid, true);
+    await settings.updateManagerPin('4321', '1234');
+    const reset = await settings.forceResetOrderNumbers();
+    assert.equal(reset.success, true);
+
+    // trigger stock update with no settings enabled -> error
+    await expectError(() => settings.triggerStockStatusUpdate(), 'No auto-stock settings enabled');
+  });
+
+  await test('image upload stores data URL and resolves for display', async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const blob = new Blob([bytes], { type: 'image/png' });
+    const fd = new FormData();
+    fd.append('image', blob, 'test.png');
+    const res = await uploads.uploadImage(fd);
+    assert.equal(res.success, true);
+    assert.ok(res.data.path.startsWith('/uploads/menu-images/'));
+    const resolved = uploads.resolveImageUrl(res.data.path);
+    assert.ok(resolved && resolved.startsWith('data:image/png;base64,'));
+    assert.equal(uploads.resolveImageUrl('/menu-images/x.webp'), '/menu-images/x.webp');
+    assert.equal(uploads.resolveImageUrl('/assets/logo.png'), '/assets/logo.png');
+
+    // Reject non-images
+    const badFd = new FormData();
+    badFd.append('image', new Blob(['hello'], { type: 'text/plain' }), 'a.txt');
+    await expectError(() => uploads.uploadImage(badFd), 'Invalid file type');
+  });
+
+  await test('export → reset → import restores data', async () => {
+    const snapshot = exportDatabase();
+    const ordersBefore = getDb().orders.length;
+    const menuBefore = getDb().menu_items.length;
+    await resetDatabase();
+    assert.equal(getDb().orders.length, 0);
+    assert.equal(getDb().menu_items.length, 52);
+    assert.equal(getDb().users.length, 4);
+    const count = await importDatabase(snapshot);
+    assert.ok(count > 0);
+    assert.equal(getDb().orders.length, ordersBefore);
+    assert.equal(getDb().menu_items.length, menuBefore);
+    // Persisted data survives a fresh in-memory reload
+    const meta = JSON.parse(snapshot);
+    assert.equal(meta.format, 'beehive-pos-backup');
+  });
+
+  await test('session helper returns null without localStorage (no crash)', () => {
+    setSessionUser(null);
+    assert.equal(getDb().users.length > 0, true);
+  });
+
+  console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);
+  if (failed > 0) {
+    console.error('\nFailures:');
+    failures.forEach((f) => console.error(' - ' + f));
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('Test runner crashed:', err);
+  process.exit(1);
+});

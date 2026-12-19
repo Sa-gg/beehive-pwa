@@ -1,12 +1,11 @@
-import { api } from './axiosConfig';
-
-const API_URL = '/api/stock-transactions';
+import { callLocal } from './localCall';
+import * as stockService from '../../local/services/stockTransactions.service';
 
 export interface StockTransaction {
   id: string;
   inventoryItemId: string;
   type: 'IN' | 'OUT';
-  reason: 'PURCHASE' | 'ORDER' | 'WASTE' | 'ADJUSTMENT' | 'RECONCILIATION' | 'VOID' | 'CREATED' | 'EDITED';
+  reason: 'PURCHASE' | 'ORDER' | 'WASTE' | 'ADJUSTMENT' | 'RECONCILIATION' | 'VOID' | 'CREATED' | 'EDITED' | 'DELETED';
   quantity: number;
   balanceBefore?: number;
   balanceAfter?: number;
@@ -98,44 +97,37 @@ export interface BulkStockResult {
   discrepancies?: number;
 }
 
+const asTransactions = async (p: Promise<unknown>) => (await p) as unknown as StockTransaction[];
+
 export const stockTransactionApi = {
   // Stock-In: Add inventory
   stockIn: async (params: StockInParams) => {
-    const response = await api.post(`${API_URL}/in`, params);
-    return response.data;
+    return callLocal(() => stockService.stockIn(params));
   },
 
   // Stock-Out: Remove inventory
   stockOut: async (params: StockOutParams) => {
-    const response = await api.post(`${API_URL}/out`, params);
-    return response.data;
+    return callLocal(() => stockService.stockOut(params));
   },
 
   // Adjust Stock: Manual adjustment
   adjustStock: async (params: AdjustStockParams) => {
-    const response = await api.post(`${API_URL}/adjust`, params);
-    return response.data;
+    return callLocal(() => stockService.adjustStock(params));
   },
 
   // Bulk Stock-In: Add inventory to multiple items
   bulkStockIn: async (params: BulkStockInParams): Promise<BulkStockResult> => {
-    const response = await api.post(`${API_URL}/bulk/in`, params);
-    return response.data.data;
+    return callLocal(async () => (await stockService.bulkStockIn(params)) as BulkStockResult);
   },
 
   // Bulk Stock-Out: Remove inventory from multiple items
   bulkStockOut: async (params: BulkStockOutParams): Promise<BulkStockResult> => {
-    const response = await api.post(`${API_URL}/bulk/out`, params);
-    return response.data.data;
+    return callLocal(async () => (await stockService.bulkStockOut(params)) as BulkStockResult);
   },
 
   // Get transaction history for an inventory item
   getTransactionHistory: async (inventoryItemId: string, limit = 50) => {
-    const response = await api.get(
-      `${API_URL}/history/${inventoryItemId}`,
-      { params: { limit } }
-    );
-    return response.data.data as StockTransaction[];
+    return callLocal(async () => asTransactions(stockService.getTransactionHistory(inventoryItemId, limit)));
   },
 
   // Get all transactions with filters
@@ -146,25 +138,35 @@ export const stockTransactionApi = {
     endDate?: string;
     limit?: number;
   }) => {
-    const response = await api.get(API_URL, { params: filters });
-    return response.data.data as StockTransaction[];
+    return callLocal(async () => asTransactions(stockService.getAllTransactions(filters)));
   },
 
   // Get single transaction with audit log
   getTransaction: async (transactionId: string) => {
-    const response = await api.get(`${API_URL}/${transactionId}`);
-    return response.data.data as StockTransaction & { auditLog?: TransactionMetadataAuditLog[] };
+    return callLocal(async () => {
+      const tx = await stockService.getTransaction(transactionId);
+      return tx as unknown as StockTransaction & { auditLog?: TransactionMetadataAuditLog[] };
+    });
   },
 
   // Update transaction metadata (receipt, reference, notes) - does NOT create new transaction
   updateTransactionMetadata: async (transactionId: string, params: UpdateTransactionMetadataParams) => {
-    const response = await api.patch(`${API_URL}/${transactionId}/metadata`, params);
-    return response.data;
+    return callLocal(() => stockService.updateTransactionMetadata(transactionId, params));
   },
 
   // Get audit logs for a transaction
   getAuditLogs: async (transactionId: string) => {
-    const response = await api.get(`${API_URL}/${transactionId}/audit-logs`);
-    return response.data.data as TransactionMetadataAuditLog[];
+    return callLocal(async () => {
+      const logs = await stockService.getAuditLogs(transactionId);
+      return logs.map((l) => ({
+        id: l.id,
+        transactionId: l.stockTransactionId,
+        field: l.field,
+        oldValue: l.oldValue,
+        newValue: l.newValue,
+        changedBy: l.changedBy,
+        changedAt: l.changedAt,
+      }));
+    });
   },
 };

@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../../local/services/uploads.service';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { X, Plus, Upload, Trash2, Search, Package, ArrowDownToLine, ArrowUpFromLine, CheckCircle, Loader2, Eye } from 'lucide-react';
 import { Button } from '@/presentation/components/common/ui/button';
@@ -53,14 +54,8 @@ export const BulkStockModal: React.FC<BulkStockModalProps> = ({
   const [activeItemIndex, setActiveItemIndex] = useState<number | null>(null);
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null) => {
-    if (!imagePath) return null;
-    if (imagePath.startsWith('http')) return imagePath;
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-    return `${API_BASE_URL}${imagePath}`;
-  };
-
-  // Reset form when modal opens/closes
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+// Reset form when modal opens/closes
   useEffect(() => {
     if (isOpen) {
       setBulkItems([{ inventoryItemId: '', quantity: '' }]);

@@ -1,6 +1,5 @@
-import { api } from './axiosConfig'
-
-const API_URL = '/api'
+import { callLocal } from './localCall';
+import * as expensesService from '../../local/services/expenses.service';
 
 export const ExpenseCategory = {
   RENT_LEASE: 'RENT_LEASE',
@@ -76,42 +75,27 @@ export interface ExpenseSummary {
 
 export const expensesApi = {
   async getAll(filters?: ExpenseFilters): Promise<Expense[]> {
-    const params = new URLSearchParams()
-    if (filters?.startDate) params.append('startDate', filters.startDate)
-    if (filters?.endDate) params.append('endDate', filters.endDate)
-    if (filters?.category) params.append('category', filters.category)
-    if (filters?.frequency) params.append('frequency', filters.frequency)
-
-    const response = await api.get(`${API_URL}/expenses?${params.toString()}`)
-    return response.data
+    return callLocal(async () => (await expensesService.getAll(filters)) as unknown as Expense[]);
   },
 
   async getById(id: string): Promise<Expense> {
-    const response = await api.get(`${API_URL}/expenses/${id}`)
-    return response.data
+    return callLocal(async () => (await expensesService.getById(id)) as unknown as Expense);
   },
 
   async create(data: CreateExpenseDTO): Promise<Expense> {
-    const response = await api.post(`${API_URL}/expenses`, data)
-    return response.data
+    return callLocal(async () => (await expensesService.create(data)) as unknown as Expense);
   },
 
   async update(id: string, data: UpdateExpenseDTO): Promise<Expense> {
-    const response = await api.put(`${API_URL}/expenses/${id}`, data)
-    return response.data
+    return callLocal(async () => (await expensesService.update(id, data)) as unknown as Expense);
   },
 
   async delete(id: string): Promise<void> {
-    await api.delete(`${API_URL}/expenses/${id}`)
+    return callLocal(() => expensesService.remove(id));
   },
 
   async getSummary(startDate?: string, endDate?: string): Promise<ExpenseSummary> {
-    const params = new URLSearchParams()
-    if (startDate) params.append('startDate', startDate)
-    if (endDate) params.append('endDate', endDate)
-
-    const response = await api.get(`${API_URL}/expenses/summary?${params.toString()}`)
-    return response.data
+    return callLocal(() => expensesService.getSummary(startDate, endDate));
   }
 }
 

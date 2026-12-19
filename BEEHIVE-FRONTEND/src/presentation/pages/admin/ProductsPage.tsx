@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../local/services/uploads.service';
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { AdminLayout } from '../../components/layout/AdminLayout'
@@ -118,14 +119,8 @@ export const ProductsPage = () => {
   }
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null) => {
-    if (!imagePath) return null
-    if (imagePath.startsWith('http')) return imagePath
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-    return `${API_BASE_URL}${imagePath}`
-  }
-
-  // Handle URL query parameter for filter
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+// Handle URL query parameter for filter
   const [searchParams, setSearchParams] = useSearchParams()
   
   // Set filter from URL on mount

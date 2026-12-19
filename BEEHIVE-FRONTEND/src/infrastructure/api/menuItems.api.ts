@@ -1,4 +1,6 @@
-import { api } from './axiosConfig';
+import { callLocal } from './localCall';
+import * as menuItemsService from '../../local/services/menuItems.service';
+import * as uploadsService from '../../local/services/uploads.service';
 
 export type MenuItemType = 'BASE' | 'ADDON' | 'DRINK';
 
@@ -20,10 +22,10 @@ export interface MenuItemDTO {
   available: boolean;
   featured: boolean;
   prepTime: number | null;
-  itemType: MenuItemType;  // Type of menu item
-  showInMenu?: boolean;     // For ADDON items: whether to show in regular menu
-  outOfStock?: boolean;     // Whether product is out of stock (ingredients ran out)
-  archived?: boolean;       // Whether product is archived (soft deleted)
+  itemType: MenuItemType;
+  showInMenu?: boolean;
+  outOfStock?: boolean;
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -38,8 +40,8 @@ export interface CreateMenuItemDTO {
   available?: boolean;
   featured?: boolean;
   prepTime?: number;
-  itemType?: MenuItemType;  // Type of menu item (defaults to BASE)
-  showInMenu?: boolean;     // For ADDON items: whether to show in regular menu
+  itemType?: MenuItemType;
+  showInMenu?: boolean;
 }
 
 export interface UpdateMenuItemDTO {
@@ -72,103 +74,112 @@ export interface ApiResponse<T> {
 
 export const menuItemsApi = {
   // Get all menu items with optional filters
-  getAll: async (filters?: MenuItemFilters) => {
-    const params = new URLSearchParams();
-    if (filters?.categoryId) params.append('categoryId', filters.categoryId);
-    if (filters?.available !== undefined) params.append('available', String(filters.available));
-    if (filters?.featured !== undefined) params.append('featured', String(filters.featured));
-    if (filters?.search) params.append('search', filters.search);
-
-    const response = await api.get<ApiResponse<MenuItemDTO[]>>(`/api/menu-items?${params}`);
-    return response.data;
+  getAll: async (filters?: MenuItemFilters): Promise<ApiResponse<MenuItemDTO[]>> => {
+    return callLocal(async () =>
+      (await menuItemsService.getAll(filters)) as unknown as ApiResponse<MenuItemDTO[]>
+    );
   },
 
   // Get menu item by ID
-  getById: async (id: string) => {
-    const response = await api.get<ApiResponse<MenuItemDTO>>(`/api/menu-items/${id}`);
-    return response.data;
+  getById: async (id: string): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.getById(id)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Create new menu item
-  create: async (data: CreateMenuItemDTO) => {
-    const response = await api.post<ApiResponse<MenuItemDTO>>('/api/menu-items', data);
-    return response.data;
+  create: async (data: CreateMenuItemDTO): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.create(data)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Update menu item
-  update: async (id: string, data: UpdateMenuItemDTO) => {
-    const response = await api.put<ApiResponse<MenuItemDTO>>(`/api/menu-items/${id}`, data);
-    return response.data;
+  update: async (id: string, data: UpdateMenuItemDTO): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.update(id, data)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Delete menu item
-  delete: async (id: string) => {
-    const response = await api.delete<ApiResponse<void>>(`/api/menu-items/${id}`);
-    return response.data;
+  delete: async (id: string): Promise<ApiResponse<void>> => {
+    return callLocal(async () =>
+      (await menuItemsService.remove(id)) as unknown as ApiResponse<void>
+    );
   },
 
   // Toggle availability (manager excludes from menu)
-  toggleAvailability: async (id: string) => {
-    const response = await api.patch<ApiResponse<MenuItemDTO>>(`/api/menu-items/${id}/availability`);
-    return response.data;
+  toggleAvailability: async (id: string): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.toggleAvailability(id)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Toggle out of stock (ingredients ran out)
-  toggleOutOfStock: async (id: string) => {
-    const response = await api.patch<ApiResponse<MenuItemDTO>>(`/api/menu-items/${id}/out-of-stock`);
-    return response.data;
+  toggleOutOfStock: async (id: string): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.toggleOutOfStock(id)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Toggle featured
-  toggleFeatured: async (id: string) => {
-    const response = await api.patch<ApiResponse<MenuItemDTO>>(`/api/menu-items/${id}/featured`);
-    return response.data;
+  toggleFeatured: async (id: string): Promise<ApiResponse<MenuItemDTO>> => {
+    return callLocal(async () =>
+      (await menuItemsService.toggleFeatured(id)) as unknown as ApiResponse<MenuItemDTO>
+    );
   },
 
   // Bulk update out of stock
   bulkUpdateOutOfStock: async (ids: string[], outOfStock: boolean) => {
-    const response = await api.post<ApiResponse<{ count: number }>>('/api/menu-items/bulk/out-of-stock', {
-      ids,
-      outOfStock
-    });
-    return response.data;
+    return callLocal(async () =>
+      (await menuItemsService.bulkUpdateOutOfStock(ids, outOfStock)) as unknown as ApiResponse<{
+        count: number;
+      }>
+    );
   },
 
   // Get statistics
-  getStats: async () => {
-    const response = await api.get<ApiResponse<{
-      total: number;
-      available: number;
-      unavailable: number;
-      featured: number;
-    }>>('/api/menu-items/stats');
-    return response.data;
+  getStats: async (): Promise<
+    ApiResponse<{ total: number; available: number; unavailable: number; featured: number }>
+  > => {
+    return callLocal(async () =>
+      (await menuItemsService.getStats()) as unknown as ApiResponse<{
+        total: number;
+        available: number;
+        unavailable: number;
+        featured: number;
+      }>
+    );
   },
 };
 
-// Upload API
+// Upload API (local: stores compressed images as data URLs in IndexedDB)
 export const uploadApi = {
   // Upload image file
-  uploadImage: async (formData: FormData) => {
-    const response = await api.post<ApiResponse<{
-      path: string;
-      filename: string;
-      size: number;
-      mimetype: string;
-    }>>('/api/upload/image', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return response.data;
+  uploadImage: async (
+    formData: FormData
+  ): Promise<
+    ApiResponse<{ path: string; filename: string; size: number; mimetype: string }>
+  > => {
+    return callLocal(async () =>
+      (await uploadsService.uploadImage(formData)) as unknown as ApiResponse<{
+        path: string;
+        filename: string;
+        size: number;
+        mimetype: string;
+      }>
+    );
   },
 
   // Download image from URL
-  downloadImageUrl: async (url: string) => {
-    const response = await api.post<ApiResponse<{
-      path: string;
-      originalUrl: string;
-    }>>('/api/upload/image-url', { url });
-    return response.data;
+  downloadImageUrl: async (
+    url: string
+  ): Promise<ApiResponse<{ path: string; originalUrl: string }>> => {
+    return callLocal(async () =>
+      (await uploadsService.downloadImageUrl(url)) as unknown as ApiResponse<{
+        path: string;
+        originalUrl: string;
+      }>
+    );
   },
 };

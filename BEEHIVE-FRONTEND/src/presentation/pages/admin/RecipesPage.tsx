@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../local/services/uploads.service';
 import { useState, useEffect } from 'react'
 import { AdminLayout } from '../../components/layout/AdminLayout'
 import { Badge } from '../../components/common/ui/badge'
@@ -44,14 +45,8 @@ export const RecipesPage = () => {
   }
 
   // Helper function to get full image URL
-  const getImageUrl = (imagePath: string | null) => {
-    if (!imagePath) return null
-    if (imagePath.startsWith('http')) return imagePath
-    const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-    return `${API_BASE_URL}${imagePath}`
-  }
-
-  const loadMenuItems = async () => {
+  const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
+const loadMenuItems = async () => {
     try {
       setLoading(true)
       setError(null)

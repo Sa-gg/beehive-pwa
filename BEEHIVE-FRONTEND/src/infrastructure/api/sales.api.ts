@@ -1,6 +1,5 @@
-import { api } from './axiosConfig';
-
-const API_URL = '/api/sales';
+import { callLocal } from './localCall';
+import * as salesService from '../../local/services/sales.service';
 
 export interface SalesMetrics {
   totalRevenue: number;
@@ -57,12 +56,8 @@ export const salesApi = {
     startDate?: string;
     endDate?: string;
   }): Promise<SalesReport> {
-    const params = new URLSearchParams();
-    if (filters.period) params.append('period', filters.period);
-    if (filters.startDate) params.append('startDate', filters.startDate);
-    if (filters.endDate) params.append('endDate', filters.endDate);
-
-    const response = await api.get(`${API_URL}/report?${params.toString()}`);
-    return response.data;
-  }
+    return callLocal(async () =>
+      (await salesService.getSalesReport(filters)) as unknown as SalesReport
+    );
+  },
 };

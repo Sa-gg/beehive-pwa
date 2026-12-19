@@ -1,4 +1,5 @@
-import { api } from './axiosConfig';
+import { callLocal } from './localCall';
+import * as addonsService from '../../local/services/addons.service';
 
 // ============================================================================
 // TYPE DEFINITIONS
@@ -147,143 +148,125 @@ export interface CalculatePriceResponse {
 }
 
 // ============================================================================
-// API FUNCTIONS
+// API FUNCTIONS (local IndexedDB-backed)
 // ============================================================================
 
 export const addonsApi = {
   // ============================================================================
   // VARIANTS
   // ============================================================================
-  
-  /** Create a variant for a menu item */
+
   createVariant: async (data: CreateVariantDTO): Promise<VariantDTO> => {
-    const response = await api.post('/api/addons/variants', data);
-    return response.data;
+    return callLocal(async () => (await addonsService.createVariant(data)) as unknown as VariantDTO);
   },
 
-  /** Create multiple variants for a menu item at once */
-  createBulkVariants: async (menuItemId: string, variants: Array<{
-    name: string;
-    priceDelta: number;
-    isDefault?: boolean;
-  }>): Promise<{ created: number }> => {
-    const response = await api.post('/api/addons/variants/bulk', { menuItemId, variants });
-    return response.data;
+  createBulkVariants: async (
+    menuItemId: string,
+    variants: Array<{ name: string; priceDelta: number; isDefault?: boolean }>
+  ): Promise<{ created: number }> => {
+    return callLocal(() => addonsService.createBulkVariants(menuItemId, variants));
   },
 
-  /** Update a variant */
   updateVariant: async (id: string, data: UpdateVariantDTO): Promise<VariantDTO> => {
-    const response = await api.put(`/api/addons/variants/${id}`, data);
-    return response.data;
+    return callLocal(async () => (await addonsService.updateVariant(id, data)) as unknown as VariantDTO);
   },
 
-  /** Delete a variant */
   deleteVariant: async (id: string): Promise<void> => {
-    await api.delete(`/api/addons/variants/${id}`);
+    return callLocal(async () => {
+      await addonsService.deleteVariant(id);
+    });
   },
 
-  /** Get variants for a menu item */
   getVariantsByMenuItem: async (menuItemId: string, includeInactive = false): Promise<VariantDTO[]> => {
-    const params = includeInactive ? '?includeInactive=true' : '';
-    const response = await api.get(`/api/addons/variants/menu-item/${menuItemId}${params}`);
-    return response.data;
+    return callLocal(async () => (await addonsService.getVariantsByMenuItem(menuItemId, includeInactive)) as unknown as VariantDTO[]);
   },
 
   // ============================================================================
-  // ADD-ON LINKS (which add-ons are allowed for which base items)
+  // ADD-ON LINKS
   // ============================================================================
 
-  /** Link an add-on to a base item */
   linkAddonToBaseItem: async (data: CreateAddonLinkDTO): Promise<MenuItemAddonLinkDTO> => {
-    const response = await api.post('/api/addons/links', data);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.linkAddonToBaseItem(data)) as unknown as MenuItemAddonLinkDTO
+    );
   },
 
-  /** Bulk link multiple add-ons to a base item */
   bulkLinkAddons: async (baseItemId: string, addonItemIds: string[]): Promise<{ linked: number }> => {
-    const response = await api.post('/api/addons/links/bulk', { baseItemId, addonItemIds });
-    return response.data;
+    return callLocal(() => addonsService.bulkLinkAddons(baseItemId, addonItemIds));
   },
 
-  /** Update add-on link settings */
   updateAddonLink: async (id: string, data: UpdateAddonLinkDTO): Promise<MenuItemAddonLinkDTO> => {
-    const response = await api.put(`/api/addons/links/${id}`, data);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.updateAddonLink(id, data)) as unknown as MenuItemAddonLinkDTO
+    );
   },
 
-  /** Remove add-on link */
   unlinkAddon: async (id: string): Promise<void> => {
-    await api.delete(`/api/addons/links/${id}`);
+    return callLocal(() => addonsService.unlinkAddon(id));
   },
 
-  /** Get allowed add-ons for a base item */
   getAddonsForBaseItem: async (baseItemId: string, includeInactive = false): Promise<MenuItemAddonLinkDTO[]> => {
-    const params = includeInactive ? '?includeInactive=true' : '';
-    const response = await api.get(`/api/addons/links/base-item/${baseItemId}${params}`);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.getAddonsForBaseItem(baseItemId, includeInactive)) as unknown as MenuItemAddonLinkDTO[]
+    );
   },
 
   // ============================================================================
   // ADD-ON MENU ITEMS
   // ============================================================================
 
-  /** Create a new add-on menu item (itemType = ADDON) */
   createAddonMenuItem: async (data: CreateAddonMenuItemDTO): Promise<AddonItemDTO> => {
-    const response = await api.post('/api/addons/items', data);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.createAddonMenuItem(data)) as unknown as AddonItemDTO
+    );
   },
 
-  /** Get all add-on menu items */
   getAllAddonMenuItems: async (includeUnavailable = false): Promise<AddonItemDTO[]> => {
-    const params = includeUnavailable ? '?includeUnavailable=true' : '';
-    const response = await api.get(`/api/addons/items${params}`);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.getAllAddonMenuItems(includeUnavailable)) as unknown as AddonItemDTO[]
+    );
   },
 
   // ============================================================================
   // EXTENDED QUERIES
   // ============================================================================
 
-  /** Get menu item with all variants and allowed add-ons */
   getMenuItemWithAddons: async (menuItemId: string): Promise<MenuItemWithAddonsDTO | null> => {
-    const response = await api.get(`/api/addons/menu-item/${menuItemId}/full`);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.getMenuItemWithAddons(menuItemId)) as unknown as MenuItemWithAddonsDTO | null
+    );
   },
 
-  /** Get menu items for browsing (excludes ADDON items) */
   getMenuItemsForBrowsing: async (filters?: {
     categoryId?: string;
     available?: boolean;
     featured?: boolean;
     search?: string;
   }): Promise<MenuItemWithAddonsDTO[]> => {
-    const params = new URLSearchParams();
-    if (filters?.categoryId) params.append('categoryId', filters.categoryId);
-    if (filters?.available !== undefined) params.append('available', String(filters.available));
-    if (filters?.featured !== undefined) params.append('featured', String(filters.featured));
-    if (filters?.search) params.append('search', filters.search);
-    
-    const response = await api.get(`/api/addons/browse?${params}`);
-    return response.data;
+    return callLocal(async () =>
+      (await addonsService.getMenuItemsForBrowsing(filters)) as unknown as MenuItemWithAddonsDTO[]
+    );
   },
 
   // ============================================================================
   // PRICE CALCULATION
   // ============================================================================
 
-  /** Calculate price for items with variants and add-ons */
-  calculatePrice: async (items: Array<{
-    menuItemId: string;
-    quantity: number;
-    variantId?: string;
-    addons?: Array<{
-      addonItemId: string;
+  calculatePrice: async (
+    items: Array<{
+      menuItemId: string;
       quantity: number;
-    }>;
-  }>): Promise<CalculatePriceResponse> => {
-    const response = await api.post('/api/addons/calculate-price', { items });
-    return response.data;
-  }
+      variantId?: string;
+      addons?: Array<{
+        addonItemId: string;
+        quantity: number;
+      }>;
+    }>
+  ): Promise<CalculatePriceResponse> => {
+    return callLocal(async () =>
+      (await addonsService.calculatePrice(items)) as unknown as CalculatePriceResponse
+    );
+  },
 };
 
 // ============================================================================
@@ -301,7 +284,7 @@ export function calculateOrderItemSubtotal(params: {
   quantity: number;
 }): number {
   const addonTotal = (params.addons || []).reduce(
-    (sum, addon) => sum + (addon.unitPrice * addon.quantity),
+    (sum, addon) => sum + addon.unitPrice * addon.quantity,
     0
   );
   const unitPrice = params.basePrice + (params.variantPriceDelta || 0) + addonTotal;

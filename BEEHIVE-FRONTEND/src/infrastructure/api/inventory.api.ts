@@ -1,6 +1,5 @@
-import { api } from './axiosConfig';
-
-const API_URL = '/api/inventory';
+import { callLocal } from './localCall';
+import * as inventoryService from '../../local/services/inventory.service';
 
 export interface InventoryItemDTO {
   id: string;
@@ -51,73 +50,44 @@ export interface InventoryStats {
   totalValue: number;
 }
 
-export const inventoryApi = {
-  async getAll(filters?: { 
-    category?: string; 
-    status?: string; 
-    search?: string; 
-  }): Promise<InventoryItemDTO[]> {
-    const params = new URLSearchParams();
-    if (filters?.category) params.append('category', filters.category);
-    if (filters?.status) params.append('status', filters.status);
-    if (filters?.search) params.append('search', filters.search);
+type RawInventoryItem = inventoryService.InventoryItemDTO;
 
-    const response = await api.get(`${API_URL}?${params.toString()}`);
-    return response.data.map((item: InventoryItemDTO) => ({
-      ...item,
-      createdAt: new Date(item.createdAt),
-      updatedAt: new Date(item.updatedAt),
-      lastRestocked: item.lastRestocked ? new Date(item.lastRestocked) : null
-    }));
+function toDTO(item: RawInventoryItem): InventoryItemDTO {
+  return {
+    ...item,
+    createdAt: new Date(item.createdAt),
+    updatedAt: new Date(item.updatedAt),
+    lastRestocked: item.lastRestocked ? new Date(item.lastRestocked) : null,
+  };
+}
+
+export const inventoryApi = {
+  async getAll(filters?: { category?: string; status?: string; search?: string }): Promise<InventoryItemDTO[]> {
+    return callLocal(async () => (await inventoryService.getAll(filters)).map(toDTO));
   },
 
   async getById(id: string): Promise<InventoryItemDTO> {
-    const response = await api.get(`${API_URL}/${id}`);
-    return {
-      ...response.data,
-      createdAt: new Date(response.data.createdAt),
-      updatedAt: new Date(response.data.updatedAt),
-      lastRestocked: response.data.lastRestocked ? new Date(response.data.lastRestocked) : null
-    };
+    return callLocal(async () => toDTO(await inventoryService.getById(id)));
   },
 
   async create(data: CreateInventoryItemRequest): Promise<InventoryItemDTO> {
-    const response = await api.post(API_URL, data);
-    return {
-      ...response.data,
-      createdAt: new Date(response.data.createdAt),
-      updatedAt: new Date(response.data.updatedAt),
-      lastRestocked: response.data.lastRestocked ? new Date(response.data.lastRestocked) : null
-    };
+    return callLocal(async () => toDTO(await inventoryService.create(data)));
   },
 
   async update(id: string, data: UpdateInventoryItemRequest): Promise<InventoryItemDTO> {
-    const response = await api.put(`${API_URL}/${id}`, data);
-    return {
-      ...response.data,
-      createdAt: new Date(response.data.createdAt),
-      updatedAt: new Date(response.data.updatedAt),
-      lastRestocked: response.data.lastRestocked ? new Date(response.data.lastRestocked) : null
-    };
+    return callLocal(async () => toDTO(await inventoryService.update(id, data)));
   },
 
   async updateStock(id: string, stock: number): Promise<InventoryItemDTO> {
-    const response = await api.patch(`${API_URL}/${id}/stock`, { stock });
-    return {
-      ...response.data,
-      createdAt: new Date(response.data.createdAt),
-      updatedAt: new Date(response.data.updatedAt),
-      lastRestocked: response.data.lastRestocked ? new Date(response.data.lastRestocked) : null
-    };
+    return callLocal(async () => toDTO(await inventoryService.updateStock(id, stock)));
   },
 
   async delete(id: string, reason?: string): Promise<void> {
-    await api.delete(`${API_URL}/${id}`, { data: { reason } });
+    return callLocal(() => inventoryService.remove(id, reason));
   },
 
   async getStats(): Promise<InventoryStats> {
-    const response = await api.get(`${API_URL}/stats`);
-    return response.data;
+    return callLocal(() => inventoryService.getStats());
   },
 
   async getAlerts(): Promise<{
@@ -125,21 +95,13 @@ export const inventoryApi = {
     outOfStock: InventoryItemDTO[];
     total: number;
   }> {
-    const response = await api.get(`${API_URL}/alerts`);
-    return {
-      lowStock: response.data.lowStock.map((item: InventoryItemDTO) => ({
-        ...item,
-        createdAt: new Date(item.createdAt),
-        updatedAt: new Date(item.updatedAt),
-        lastRestocked: item.lastRestocked ? new Date(item.lastRestocked) : null
-      })),
-      outOfStock: response.data.outOfStock.map((item: InventoryItemDTO) => ({
-        ...item,
-        createdAt: new Date(item.createdAt),
-        updatedAt: new Date(item.updatedAt),
-        lastRestocked: item.lastRestocked ? new Date(item.lastRestocked) : null
-      })),
-      total: response.data.total
-    };
-  }
+    return callLocal(async () => {
+      const alerts = await inventoryService.getAlerts();
+      return {
+        lowStock: alerts.lowStock.map(toDTO),
+        outOfStock: alerts.outOfStock.map(toDTO),
+        total: alerts.total,
+      };
+    });
+  },
 };

@@ -1,3 +1,4 @@
+import { resolveImageUrl } from '../../../../local/services/uploads.service';
 import React, { useState, useEffect, memo } from 'react'
 import { Button } from '../../common/ui/button'
 import { Input } from '../../common/ui/input'
@@ -62,13 +63,7 @@ interface ProductFormModalProps {
 }
 
 // Helper function to get full image URL
-const getImageUrl = (imagePath: string | null) => {
-  if (!imagePath) return null
-  if (imagePath.startsWith('http')) return imagePath
-  const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
-  return `${API_BASE_URL}${imagePath}`
-}
-
+const getImageUrl = (imagePath: string | null | undefined) => resolveImageUrl(imagePath) ?? null;
 export const ProductFormModal = memo(function ProductFormModal({
   isOpen,
   onClose,

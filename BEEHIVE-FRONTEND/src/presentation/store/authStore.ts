@@ -26,11 +26,6 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true });
         try {
           const response = await authApi.login({ email, password });
-          
-          // Store token in axios defaults
-          const axiosModule = await import('../../infrastructure/api/axiosConfig');
-          axiosModule.api.defaults.headers.common['Authorization'] = `Bearer ${response.token}`;
-          
           set({
             user: response.user,
             token: response.token,
@@ -39,25 +34,20 @@ export const useAuthStore = create<AuthState>()(
           });
         } catch (error: any) {
           set({ isLoading: false });
-          throw new Error(error.response?.data?.error || 'Login failed');
+          throw new Error(error.response?.data?.error || error.message || 'Login failed');
         }
       },
 
       register: async (phone: string, password: string, name: string, email?: string) => {
         set({ isLoading: true });
         try {
-          const response = await authApi.register({ 
-            phone, 
-            password, 
-            name, 
+          const response = await authApi.register({
+            phone,
+            password,
+            name,
             email,
-            role: 'CUSTOMER' 
+            role: 'CUSTOMER'
           });
-          
-          // Store token in axios defaults
-          const axiosModule = await import('../../infrastructure/api/axiosConfig');
-          axiosModule.api.defaults.headers.common['Authorization'] = `Bearer ${response.token}`;
-          
           set({
             user: response.user,
             token: response.token,
@@ -66,21 +56,22 @@ export const useAuthStore = create<AuthState>()(
           });
         } catch (error: any) {
           set({ isLoading: false });
-          throw new Error(error.response?.data?.error || 'Registration failed');
+          throw new Error(error.response?.data?.error || error.message || 'Registration failed');
         }
       },
 
       logout: () => {
-        // Clear token from axios defaults
-        import('../../infrastructure/api/axiosConfig').then(axiosModule => {
-          delete axiosModule.api.defaults.headers.common['Authorization'];
-        });
-        
         set({
           user: null,
           token: null,
           isAuthenticated: false
         });
+        // Clear local session marker (the persisted store is updated by zustand)
+        try {
+          localStorage.removeItem('beehive.session.userId');
+        } catch {
+          // ignore
+        }
       },
 
       checkAuth: async () => {
@@ -91,10 +82,6 @@ export const useAuthStore = create<AuthState>()(
         }
 
         try {
-          // Set token in axios defaults
-          const axiosModule = await import('../../infrastructure/api/axiosConfig');
-          axiosModule.api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-          
           const user = await authApi.getMe();
           set({ user, isAuthenticated: true });
         } catch (error) {

@@ -2,7 +2,7 @@ import { AdminLayout } from '../../components/layout/AdminLayout'
 import { useSettingsStore } from '../../store/settingsStore'
 import { settingsApi, type GlobalSettings } from '../../../infrastructure/api/settings.api'
 import type { Settings } from '../../../infrastructure/api/settings.api'
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { 
   CreditCard, 
   Printer, 
@@ -17,10 +17,16 @@ import {
   Smartphone,
   RefreshCw,
   Eye,
-  EyeOff
+  EyeOff,
+  Download,
+  Upload,
+  RotateCcw,
+  HardDrive,
+  Database
 } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { toast } from '../../components/common/ToastNotification'
+import { exportDatabase, importDatabase, resetDatabase } from '../../../local/db'
 
 // Toggle Switch Component
 const ToggleSwitch = ({ 
@@ -189,6 +195,9 @@ export const SettingsPage = () => {
   const [showCurrentPin, setShowCurrentPin] = useState(false)
   const [currentPinValue, setCurrentPinValue] = useState<string | null>(null)
   const [loadingPin, setLoadingPin] = useState(false)
+  const [dataBusy, setDataBusy] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
 
   const handleViewPin = async () => {
     if (showCurrentPin) {
@@ -469,6 +478,63 @@ export const SettingsPage = () => {
       toast.error('Update Failed', 'Failed to update menu item stock status')
     } finally {
       setIsTriggeringUpdate(false)
+    }
+  }
+
+  // ==========================================================================
+  // Local data backup / restore / reset (data lives only on this device)
+  // ==========================================================================
+  const handleExportBackup = () => {
+    try {
+      const json = exportDatabase()
+      const blob = new Blob([json], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `beehive-backup-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      toast.success('Backup Downloaded', 'Keep this file safe — it contains all your store data')
+    } catch (error) {
+      console.error('Export failed:', error)
+      toast.error('Export Failed', 'Could not create the backup file')
+    }
+  }
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setDataBusy(true)
+    try {
+      const text = await file.text()
+      const count = await importDatabase(text)
+      toast.success('Backup Restored', `Restored ${count} records. Reloading...`)
+      setTimeout(() => window.location.reload(), 900)
+    } catch (error: any) {
+      console.error('Import failed:', error)
+      toast.error('Restore Failed', error?.message || 'The selected file is not a valid BEEHIVE backup')
+      setDataBusy(false)
+    }
+  }
+
+  const handleResetData = async () => {
+    if (!confirmReset) {
+      setConfirmReset(true)
+      return
+    }
+    setDataBusy(true)
+    try {
+      await resetDatabase()
+      toast.success('Data Reset', 'All data restored to defaults. Reloading...')
+      setTimeout(() => window.location.reload(), 900)
+    } catch (error) {
+      console.error('Reset failed:', error)
+      toast.error('Reset Failed', 'Could not reset local data')
+      setDataBusy(false)
+      setConfirmReset(false)
     }
   }
 
@@ -1110,6 +1176,76 @@ export const SettingsPage = () => {
                   onChange={handleCashierDeliveryAmountToggle}
                   warning={cashierCanApplyDeliveryAmount}
                 />
+              </div>
+            </div>
+
+            {/* Local Data & Backup */}
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden lg:col-span-2">
+              <SectionHeader
+                icon={HardDrive}
+                title="Local Data & Backup"
+                description="All data is stored securely on this device (offline-first). Export a backup regularly!"
+                color="blue"
+              />
+              <div className="px-6 py-5 space-y-4">
+                <div className="flex items-start gap-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                  <Database className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                  <div className="text-sm text-blue-800 space-y-1">
+                    <p className="font-medium">Your data lives only on this device.</p>
+                    <p className="text-blue-700/80">
+                      There is no server — orders, products, inventory and accounts are saved in this
+                      browser's IndexedDB. Export a backup before clearing browser data or switching
+                      devices, and restore it on the new device.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportBackup}
+                    disabled={dataBusy}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors text-sm font-medium disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4" />
+                    Export Backup (.json)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => importInputRef.current?.click()}
+                    disabled={dataBusy}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-green-100 text-green-800 hover:bg-green-200 transition-colors text-sm font-medium disabled:opacity-50"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Restore Backup
+                  </button>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportBackup}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleResetData}
+                    onBlur={() => setConfirmReset(false)}
+                    disabled={dataBusy}
+                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg transition-colors text-sm font-medium disabled:opacity-50 ${
+                      confirmReset
+                        ? 'bg-red-600 text-white hover:bg-red-700'
+                        : 'bg-red-50 text-red-700 hover:bg-red-100'
+                    }`}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    {confirmReset ? 'Click again to confirm reset' : 'Reset to Default Data'}
+                  </button>
+                </div>
+                {confirmReset && (
+                  <p className="text-xs text-red-600">
+                    Warning: resetting erases all orders, products, inventory, accounts and settings on
+                    this device and restores the default seed data.
+                  </p>
+                )}
               </div>
             </div>
           </div>
