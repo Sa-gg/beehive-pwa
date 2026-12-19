@@ -3,6 +3,7 @@
 An offline-first **Progressive Web App (PWA)** point-of-sale system for café/restaurant management. It runs entirely on the device with **no backend or database server**: all data is stored in IndexedDB, it installs on phones like a native app, and it works offline.
 
 - **PWA source:** `BEEHIVE-FRONTEND/`
+- **Live app (Netlify):** https://beehive-pwa.netlify.app
 - **Full PWA docs, local data/backup info, and Vercel deploy guide:** [BEEHIVE-FRONTEND/README-PWA.md](BEEHIVE-FRONTEND/README-PWA.md)
 - **Vercel settings:** Root Directory `BEEHIVE-FRONTEND` · Framework Vite · Build `npm run build` · Output `dist`
 - **Default logins:** `admin@beehive.com` / `manager@beehive.com` / `cashier@beehive.com` / `cook@beehive.com` — password `password123` (manager PIN `1234`)

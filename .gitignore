@@ -15,3 +15,6 @@ Thumbs.db
 
 # VS Code extension local database/reports
 .vscode/code-counter/
+
+# Local Netlify folder
+.netlify

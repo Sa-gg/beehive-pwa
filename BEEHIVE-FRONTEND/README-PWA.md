@@ -43,6 +43,23 @@ registered to the account (e.g. `09123456789`).
 
 ---
 
+## Live Site
+
+**https://beehive-pwa.netlify.app** — deployed on Netlify (project `beehive-pwa`, team `Sa-gg's team`).
+
+### Netlify
+
+- `netlify.toml` in this folder sets the build (`npm run build`), publish folder (`dist`), the SPA
+  redirect and no-cache headers for `sw.js`.
+- Manual redeploy from this folder: `netlify deploy --prod` (runs the build, uploads `dist`).
+- To deploy automatically on every push, connect the GitHub repo in the Netlify dashboard:
+  project → **Project configuration → Build & deploy → Link repository** (or run `netlify init`
+  in a terminal and authorize GitHub). The site lives in the `BEEHIVE-FRONTEND` subfolder of the
+  repository, so set **Base directory** to `BEEHIVE-FRONTEND`.
+- First visit on a new device: the service worker precaches ~142 files (~4 MB) in the background.
+  On a slower connection this can take 1–2 minutes — let the first full load finish before going
+  offline.
+
 ## Deploy to Vercel
 
 The PWA is a static Vite build; `BEEHIVE-FRONTEND/vercel.json` already contains the SPA
