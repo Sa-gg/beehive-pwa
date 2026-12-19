@@ -1,4 +1,4 @@
-import { resolveImageUrl } from '../../../local/services/uploads.service';
+﻿import { resolveImageUrl } from '../../../local/services/uploads.service';
 import { useState, useEffect, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AdminLayout } from '../../components/layout/AdminLayout'
@@ -793,7 +793,7 @@ export const POSPage = () => {
         cashReceived: cashReceived > 0 ? cashReceived : undefined,
         changeAmount: changeAmount > 0 ? changeAmount : undefined,
         linkedOrderId: linkedOrderId || undefined, // Link to original order if reordering
-        createdBy: user?.role === 'MANAGER' ? 'Manager' : 'Cashier', // Track the role who created the order
+        createdBy: user?.name || (user?.role === 'MANAGER' ? 'Manager' : 'Cashier'), // Actual staff name for accountability
         items: orderItems.map(item => ({
           menuItemId: item.menuItemId,
           quantity: item.quantity,
@@ -1012,7 +1012,7 @@ export const POSPage = () => {
           cashReceived: cashReceived > 0 ? cashReceived : undefined,
           changeAmount: changeAmount > 0 ? changeAmount : undefined,
           linkedOrderId: linkedOrderId || undefined, // Link to original order if linking or reordering
-          createdBy: user?.role === 'MANAGER' ? 'Manager' : 'Cashier', // Track the role who created the order
+          createdBy: user?.name || (user?.role === 'MANAGER' ? 'Manager' : 'Cashier'), // Actual staff name for accountability
           items: orderItems.map(item => ({
             menuItemId: item.menuItemId,
             quantity: item.quantity,

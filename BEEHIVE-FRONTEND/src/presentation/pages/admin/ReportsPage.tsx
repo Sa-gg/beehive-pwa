@@ -20,7 +20,8 @@ import {
   ArrowDownCircle,
   RefreshCw,
   FileText,
-  Receipt
+  Receipt,
+  UserCheck
 } from 'lucide-react'
 import { salesApi } from '../../../infrastructure/api/sales.api'
 import { inventoryApi } from '../../../infrastructure/api/inventory.api'
@@ -99,6 +100,21 @@ interface SalesReportData {
   
   // Staff Performance
   salesByCashier: Array<{ name: string; orders: number; revenue: number; avgOrder: number }>
+
+  // Cashier accountability (who took vs who completed/paid orders in the period)
+  cashierAccountability: Array<{
+    name: string
+    taken: number
+    completed: number
+    paid: number
+    unpaid: number
+    voided: number
+    refunded: number
+    complimentary: number
+    writtenOff: number
+    revenue: number
+    flags: string[]
+  }>
   
   // Breakdowns
   dailySales: Array<{ date: string; grossSales: number; discounts: number; netSales: number; orders: number; items: number }>
@@ -338,6 +354,84 @@ export const ReportsPage = () => {
       const writtenOffOrders = filteredOrders.filter(o => o.paymentStatus === 'WRITTEN_OFF')
       const unpaidOrders = filteredOrders.filter(o => o.paymentStatus === 'UNPAID')
 
+      // ---------------------------------------------------------------------
+      // Cashier Accountability
+      // Counts every order in the selected period (including open/unpaid and
+      // voided/refunded/etc.) grouped by the staff account that completed or
+      // took payment for it. `taken` shows who created the order in the POS.
+      // ---------------------------------------------------------------------
+      const matchesReportRange = (iso: string | null | undefined) => {
+        if (!iso) return false
+        const d = new Date(iso)
+        return (!startDate || d >= startDate) && (!endDate || d <= endDate)
+      }
+      type AccountabilityRow = {
+        name: string
+        taken: number
+        completed: number
+        paid: number
+        unpaid: number
+        voided: number
+        refunded: number
+        complimentary: number
+        writtenOff: number
+        revenue: number
+      }
+      const accountabilityMap = new Map<string, AccountabilityRow>()
+      const getAccountabilityRow = (name: string): AccountabilityRow => {
+        let row = accountabilityMap.get(name)
+        if (!row) {
+          row = {
+            name,
+            taken: 0,
+            completed: 0,
+            paid: 0,
+            unpaid: 0,
+            voided: 0,
+            refunded: 0,
+            complimentary: 0,
+            writtenOff: 0,
+            revenue: 0
+          }
+          accountabilityMap.set(name, row)
+        }
+        return row
+      }
+      orders.forEach(order => {
+        if (!matchesReportRange(order.completedAt || order.createdAt)) return
+        const takenBy = order.createdBy || 'Unknown'
+        getAccountabilityRow(takenBy).taken += 1
+
+        const handledBy = order.processedBy || order.createdBy || 'System'
+        const row = getAccountabilityRow(handledBy)
+        row.completed += 1
+        if (order.paymentStatus === 'PAID') {
+          row.paid += 1
+          row.revenue += order.totalAmount
+        } else if (order.paymentStatus === 'REFUNDED') {
+          row.refunded += 1
+        } else if (order.paymentStatus === 'COMPLIMENTARY') {
+          row.complimentary += 1
+        } else if (order.paymentStatus === 'WRITTEN_OFF') {
+          row.writtenOff += 1
+        } else if (order.paymentStatus === 'VOIDED' || order.status === 'CANCELLED') {
+          row.voided += 1
+        } else {
+          row.unpaid += 1
+        }
+      })
+      const cashierAccountability = Array.from(accountabilityMap.values())
+        .map(row => {
+          const flags: string[] = []
+          if (row.voided > 0) flags.push(`${row.voided} voided`)
+          if (row.refunded > 0) flags.push(`${row.refunded} refunded`)
+          if (row.complimentary > 0) flags.push(`${row.complimentary} complimentary`)
+          if (row.writtenOff > 0) flags.push(`${row.writtenOff} written off`)
+          if (row.unpaid > 0) flags.push(`${row.unpaid} unpaid/open`)
+          return { ...row, flags }
+        })
+        .sort((a, b) => b.completed - a.completed || b.taken - a.taken || a.name.localeCompare(b.name))
+
       // Calculate Gross Sales (total of all PAID orders before deductions)
       const grossSales = paidOrders.reduce((sum, o) => sum + o.totalAmount + (o.discountAmount || 0), 0)
       const totalDiscounts = paidOrders.reduce((sum, o) => sum + (o.discountAmount || 0), 0)
@@ -538,6 +632,7 @@ export const ReportsPage = () => {
         
         // Staff Performance
         salesByCashier,
+        cashierAccountability,
         
         // Breakdowns
         dailySales,
@@ -1990,6 +2085,65 @@ const SalesReportContent = ({ data, formatCurrency }: { data: SalesReportData; f
                   <td className="py-3 px-4 text-right text-gray-600">{formatCurrency(staff.avgOrder)}</td>
                   <td className="py-3 px-4 text-right">
                     <Badge variant="outline">{data.totalRevenue > 0 ? ((staff.revenue / data.totalRevenue) * 100).toFixed(1) : 0}%</Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
+
+    {/* Cashier Accountability */}
+    {data.cashierAccountability && data.cashierAccountability.length > 0 && (
+      <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+        <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
+          <h2 className="text-lg font-semibold flex items-center gap-2">
+            <UserCheck className="h-5 w-5 text-amber-500" />
+            Cashier Accountability
+          </h2>
+          <Badge variant="outline">Period: {data.periodLabel}</Badge>
+        </div>
+        <p className="text-xs text-gray-500 mb-4">
+          Orders taken vs. completed in the selected period, grouped by the staff account that took payment or
+          completed the order. Flags highlight voids, refunds, complimentary, written-off and unpaid/open orders
+          for manager review. Pick <span className="font-medium">Today</span> in the date filter to review a single day.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr className="border-b border-gray-100">
+                <th className="text-left py-3 px-4 font-semibold text-gray-600">Staff Member</th>
+                <th className="text-right py-3 px-4 font-semibold text-gray-600">Orders Taken</th>
+                <th className="text-right py-3 px-4 font-semibold text-gray-600">Completed / Handled</th>
+                <th className="text-right py-3 px-4 font-semibold text-gray-600">Paid</th>
+                <th className="text-right py-3 px-4 font-semibold text-gray-600">Paid Revenue</th>
+                <th className="text-right py-3 px-4 font-semibold text-gray-600">Flags</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.cashierAccountability.map(row => (
+                <tr key={row.name} className={`border-b border-gray-50 ${row.flags.length > 0 ? 'bg-red-50/40' : 'hover:bg-amber-50/50'}`}>
+                  <td className="py-3 px-4 font-medium">{row.name}</td>
+                  <td className="py-3 px-4 text-right">{row.taken}</td>
+                  <td className="py-3 px-4 text-right font-semibold">{row.completed}</td>
+                  <td className="py-3 px-4 text-right">{row.paid}</td>
+                  <td className="py-3 px-4 text-right font-semibold text-amber-600">{formatCurrency(row.revenue)}</td>
+                  <td className="py-3 px-4">
+                    {row.flags.length === 0 ? (
+                      <div className="flex justify-end">
+                        <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">Clean</Badge>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1 justify-end">
+                        {row.flags.map(flag => (
+                          <Badge key={flag} variant="outline" className="bg-red-50 text-red-700 border-red-200 flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            {flag}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

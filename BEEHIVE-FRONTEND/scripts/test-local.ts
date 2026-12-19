@@ -437,6 +437,8 @@ async function main() {
     assert.equal(order.totalAmount, 208);
     assert.equal(order.status, 'PREPARING');
     assert.equal(order.paymentStatus, 'UNPAID');
+    assert.equal(order.createdBy, 'Admin User'); // actual staff name, not a role label
+    assert.equal(order.processedBy, null);
     assert.match(order.orderNumber, /^ORD-\d{8}-00001$/);
     assert.equal(order.order_items.length, 1);
     assert.equal(order.order_items[0].variant?.name, 'Large');
@@ -446,6 +448,7 @@ async function main() {
   await test('loyalty stamp is awarded when order is marked PAID (once)', async () => {
     const paid = await orders.update(orderId, { paymentStatus: 'PAID', paymentMethod: 'CASH' });
     assert.equal(paid.paymentStatus, 'PAID');
+    assert.equal(paid.processedBy, 'Admin User'); // whoever took payment is stamped
     assert.equal(paid.loyaltyStampAwarded, true);
     assert.equal(paid.currentStamps, 1);
     assert.ok(paid.paidAt);
@@ -564,6 +567,33 @@ async function main() {
     assert.equal(tracked.id, all[0].id);
     const linked = await orders.getLinkedOrders('non-existent');
     assert.deepEqual(linked, []);
+  });
+
+  await test('accountability: createdBy is the cashier, processedBy is who took payment / completed', async () => {
+    // Cashier takes the order
+    await auth.login({ email: 'cashier@beehive.com', password: 'password123' });
+    const ord = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    assert.equal(ord.createdBy, 'Cashier User');
+    assert.equal(ord.processedBy, null);
+
+    // Manager takes the payment
+    await auth.login({ email: 'manager@beehive.com', password: 'password123' });
+    const paid = await orders.markAsPaid(ord.id, 'CASH');
+    assert.equal(paid.processedBy, 'Manager User');
+
+    // Cook completing the ticket must NOT steal payment attribution
+    await auth.login({ email: 'cook@beehive.com', password: 'password123' });
+    const completed = await orders.updateStatus(ord.id, 'COMPLETED');
+    assert.equal(completed.processedBy, 'Manager User');
+
+    // An unpaid order completed by the cashier is attributed to the cashier completing it
+    await auth.login({ email: 'cashier@beehive.com', password: 'password123' });
+    const ord2 = await orders.create({ items: [{ menuItemId: hotCoffeeId, quantity: 1, price: 59 }] });
+    const comp2 = await orders.updateStatus(ord2.id, 'COMPLETED');
+    assert.equal(comp2.createdBy, 'Cashier User');
+    assert.equal(comp2.processedBy, 'Cashier User');
+
+    await auth.login({ email: 'admin@beehive.com', password: 'password123' });
   });
 
   // -------------------------------------------------------------------------
@@ -726,21 +756,55 @@ async function main() {
     await expectError(() => uploads.uploadImage(badFd), 'Invalid file type');
   });
 
-  await test('export → reset → import restores data', async () => {
+  await test('export excludes accounts & PIN; import restores business data and keeps local accounts', async () => {
     const snapshot = exportDatabase();
+    const parsedSnap = JSON.parse(snapshot);
+    assert.equal(parsedSnap.format, 'beehive-pos-backup');
+    assert.equal(parsedSnap.includesAccounts, false);
+    // Staff accounts and credentials must never appear in an exported backup
+    assert.equal(parsedSnap.data.users, undefined, 'export must not contain users');
+    assert.equal(parsedSnap.data.settings.managerPin, undefined, 'export must not contain manager PIN');
+    assert.equal(snapshot.includes('password'), false, 'export must not contain password hashes');
+    assert.equal(snapshot.includes('"users"'), false, 'export must not contain a users section');
+
     const ordersBefore = getDb().orders.length;
     const menuBefore = getDb().menu_items.length;
+
     await resetDatabase();
     assert.equal(getDb().orders.length, 0);
     assert.equal(getDb().menu_items.length, 52);
     assert.equal(getDb().users.length, 4);
+
+    // After reset, make device-specific account/PIN changes that a restore must NOT overwrite
+    const keeper = await auth.register({
+      phone: '09179998888',
+      password: 'keeperpass',
+      name: 'Keeper Staff',
+      role: 'CASHIER',
+    });
+    assert.equal(keeper.user.name, 'Keeper Staff');
+    await settings.updateManagerPin('1234', '8642');
+
     const count = await importDatabase(snapshot);
     assert.ok(count > 0);
     assert.equal(getDb().orders.length, ordersBefore);
     assert.equal(getDb().menu_items.length, menuBefore);
-    // Persisted data survives a fresh in-memory reload
-    const meta = JSON.parse(snapshot);
-    assert.equal(meta.format, 'beehive-pos-backup');
+    // Accounts and manager PIN stay as they are on this device
+    assert.equal(getDb().users.length, 5, 'restore must keep local staff accounts');
+    assert.ok(getDb().users.some((u) => u.id === keeper.user.id && u.name === 'Keeper Staff'));
+    assert.equal(getDb().settings.managerPin, '8642', 'restore must keep the local manager PIN');
+    assert.equal((await settings.validateManagerPin('8642')).valid, true);
+    // Restoring must not log out the current user
+    const me = await auth.getMe();
+    assert.equal(me.name, 'Keeper Staff');
+
+    // Old backups that still contain users/managerPin must be accepted but ignored
+    const legacy = JSON.parse(snapshot);
+    legacy.data.users = [{ id: 'evil', email: 'evil@x.com', password: 'hash', name: 'Evil', role: 'ADMIN' }];
+    legacy.data.settings.managerPin = '0000';
+    await importDatabase(JSON.stringify(legacy));
+    assert.equal(getDb().users.length, 5, 'legacy backup users must be ignored');
+    assert.equal(getDb().settings.managerPin, '8642', 'legacy backup PIN must be ignored');
   });
 
   await test('session helper returns null without localStorage (no crash)', () => {

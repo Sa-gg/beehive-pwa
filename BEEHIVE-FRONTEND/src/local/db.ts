@@ -279,8 +279,11 @@ export async function resetDatabase(): Promise<void> {
 }
 
 /**
- * Replace the entire local database from an exported backup.
- * Returns the number of records restored.
+ * Replace local business data from an exported backup.
+ * Staff accounts (`users`) and the manager PIN are NEVER part of a backup and
+ * are always preserved from the current device. (Older backup files that still
+ * contain `users` are accepted, but those accounts are ignored.)
+ * Returns the number of business records restored.
  */
 export async function importDatabase(json: string): Promise<number> {
   const parsed = JSON.parse(json);
@@ -288,16 +291,28 @@ export async function importDatabase(json: string): Promise<number> {
     throw new Error('Invalid backup file: missing data section');
   }
   const data = parsed.data as Record<string, unknown>;
-  if (!Array.isArray(data.users) || !Array.isArray(data.menu_items)) {
-    throw new Error('Invalid backup file: missing users or menu items');
+  if (!Array.isArray(data.menu_items)) {
+    throw new Error('Invalid backup file: missing menu items');
   }
+
+  // Preserve local staff accounts and manager PIN — backups never carry these.
+  const currentUsers = state.users;
+  const currentManagerPin = state.settings.managerPin;
 
   const fresh = emptyState();
   for (const name of COLLECTION_NAMES) {
+    if (name === 'users') {
+      fresh.users = currentUsers;
+      continue;
+    }
     const rows = (data[name] as unknown[]) ?? [];
     (fresh as any)[name] = Array.isArray(rows) ? rows : [];
   }
-  fresh.settings = { ...fresh.settings, ...((data.settings as SettingsRecord) ?? {}) };
+  fresh.settings = {
+    ...fresh.settings,
+    ...((data.settings as Partial<SettingsRecord>) ?? {}),
+    managerPin: currentManagerPin,
+  };
   fresh.meta = { ...fresh.meta, ...((parsed.meta as DbMeta) ?? {}), schemaVersion: CURRENT_SCHEMA_VERSION };
   const uploads = new Map<string, UploadRecord>();
   if (Array.isArray(data.uploads)) {
@@ -314,21 +329,34 @@ export async function importDatabase(json: string): Promise<number> {
   postSync({ type: 'reset' });
 
   let count = 0;
-  for (const name of COLLECTION_NAMES) count += ((state as any)[name] as unknown[]).length;
+  for (const name of COLLECTION_NAMES) {
+    if (name === 'users') continue;
+    count += ((state as any)[name] as unknown[]).length;
+  }
   return count;
 }
 
-/** Serialize the entire local database (business data + uploaded images). */
+/**
+ * Serialize local business data (orders, products, inventory, etc.) + uploaded
+ * images for backup. Staff accounts (`users`, including password hashes) and
+ * the manager PIN are deliberately EXCLUDED so an exported JSON file never
+ * exposes login credentials.
+ */
 export function exportDatabase(): string {
   const data: Record<string, unknown> = {};
-  for (const name of COLLECTION_NAMES) data[name] = state[name];
-  data.settings = state.settings;
+  for (const name of COLLECTION_NAMES) {
+    if (name === 'users') continue; // never export staff accounts / password hashes
+    data[name] = state[name];
+  }
+  const { managerPin: _managerPin, ...safeSettings } = state.settings;
+  data.settings = safeSettings; // never export the manager PIN
   data.uploads = Array.from(state.uploads.values());
   return JSON.stringify(
     {
       format: 'beehive-pos-backup',
       version: CURRENT_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
+      includesAccounts: false,
       meta: state.meta,
       data,
     },

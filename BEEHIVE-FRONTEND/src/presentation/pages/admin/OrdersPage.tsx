@@ -382,12 +382,22 @@ export const OrdersPage = () => {
       const result = await ordersApi.update(orderId, { paymentStatus: 'PAID' })
       setOrders(prev => prev.map(order => 
         order.id === orderId 
-          ? { ...order, paymentStatus: 'PAID' }
+          ? {
+              ...order,
+              paymentStatus: 'PAID' as const,
+              processedBy: result.processedBy || order.processedBy,
+              paymentMethod: result.paymentMethod || order.paymentMethod,
+            }
           : order
       ))
       // Update selected order if it's the one being paid
       if (selectedOrder && selectedOrder.id === orderId) {
-        setSelectedOrder({ ...selectedOrder, paymentStatus: 'PAID' })
+        setSelectedOrder({
+          ...selectedOrder,
+          paymentStatus: 'PAID' as const,
+          processedBy: result.processedBy || selectedOrder.processedBy,
+          paymentMethod: result.paymentMethod || selectedOrder.paymentMethod,
+        })
       }
       
       // Show loyalty stamp notification if awarded
@@ -3069,6 +3079,28 @@ export const OrdersPage = () => {
                     <p className="text-sm text-gray-500 mb-1">Created</p>
                     <p className="font-semibold">{new Date(selectedOrder.createdAt).toLocaleString()}</p>
                   </div>
+                  <div>
+                    <p className="text-sm text-gray-500 mb-1">Taken By (Staff)</p>
+                    <p className="font-semibold">{selectedOrder.createdBy || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-500 mb-1">Completed / Paid By</p>
+                    <p className={`font-semibold ${selectedOrder.processedBy ? 'text-gray-900' : 'text-amber-600'}`}>
+                      {selectedOrder.processedBy || 'Not completed yet'}
+                    </p>
+                  </div>
+                  {selectedOrder.authorizedBy && (
+                    <div>
+                      <p className="text-sm text-gray-500 mb-1">Authorized By (Manager)</p>
+                      <p className="font-semibold">{selectedOrder.authorizedBy}</p>
+                    </div>
+                  )}
+                  {selectedOrder.notes && (
+                    <div className="col-span-2">
+                      <p className="text-sm text-gray-500 mb-1">Notes / Reason</p>
+                      <p className="font-semibold text-red-600">{selectedOrder.notes}</p>
+                    </div>
+                  )}
                   <div>
                     <p className="text-sm text-gray-500 mb-1">Subtotal</p>
                     <p className="font-semibold">₱{(selectedOrder.totalAmount / 1.12).toFixed(2)}</p>

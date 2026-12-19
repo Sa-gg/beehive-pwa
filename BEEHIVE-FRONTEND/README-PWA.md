@@ -169,11 +169,49 @@ export a backup on the old device and import it on the new one
     `loyalty_transactions`, `settings`, `__meta__`)
   - object store `uploads` — image data URLs keyed by filename
 - **Settings → Local Data & Backup** (Admin/Manager):
-  - **Export Backup (.json)** — downloads a full snapshot of all collections and uploads.
-  - **Restore Backup** — imports a backup file (replaces local data, then reloads).
+  - **Export Backup (.json)** — downloads the business data (orders, menu items, inventory,
+    stock transactions, expenses, loyalty, settings, uploads). **Staff accounts (`users`,
+    including password hashes) and the manager PIN are never included** in the file
+    (`"includesAccounts": false`).
+  - **Restore Backup** — imports a backup file (replaces local business data, then reloads).
+    It **never overwrites the device's staff accounts or manager PIN** — those always stay from
+    the current device. Older backup files that still contain `users`/`managerPin` are accepted
+    but those sections are ignored.
   - **Reset to Default Data** — double-confirm; wipes data and re-seeds defaults.
 - Zustand UI preferences and the auth session remain in `localStorage` (`auth-storage`,
   `sidebarCollapsed`, etc.), just like before.
+
+---
+
+## Accountability & Theft Prevention (Staff Attribution)
+
+Every order is attributed to the **actual logged-in staff account (by name)**, not a generic role:
+
+- **`createdBy` — Taken By (Staff):** set when the order is created in POS (the cashier/manager
+  who took it). Previously POS wrote only `"Cashier"` / `"Manager"`.
+- **`processedBy` — Completed / Paid By:** set to the staff member who **took the payment**
+  (`paymentStatus → PAID`, e.g. POS "Pay & Print" / Orders "Mark as Paid") or, if the order was
+  completed without prior payment, the staff member who **completed** it. A later kitchen/status
+  click (e.g. a cook marking the ticket complete) does **not** overwrite the cashier who took the
+  payment.
+- **`authorizedBy`** keeps the manager who authorized voids/refunds/complimentary/write-offs, and
+  **`notes`** keeps the reason.
+
+Where the manager sees it:
+
+- **Orders → View (order details):** *Taken By (Staff)*, *Completed / Paid By*, *Authorized By
+  (Manager)*, and *Notes / Reason* are shown for each order.
+- **Reports → Sales tab → Cashier Accountability** (new table, respects the date filter — pick
+  **Today** for one day): per staff account shows **Orders Taken**, **Completed / Handled**,
+  **Paid**, **Paid Revenue**, and **Flags** — red badges for `voided`, `refunded`,
+  `complimentary`, `written off`, and `unpaid/open` orders (or a green **Clean** badge). Counts
+  include every order in the period, not just paid ones, so voids/write-offs cannot hide from the
+  report. The existing **Staff Performance** table complements it (paid revenue per staff).
+- **Sales** page lists Created By / Processed By per transaction with a Processed-By filter.
+
+> Orders created before this update keep their old `"Cashier"`/`"Manager"` labels; all new orders
+> record real names. Staff should use their own accounts (do not share the admin login) for the
+> attribution to be meaningful.
 
 ---
 
@@ -187,24 +225,30 @@ Run from `BEEHIVE-FRONTEND/`:
 | `npm run build` | Type-check (`tsc -b`) + production build + service worker generation |
 | `npm run preview` | Serve the production build locally (test PWA/offline) |
 | `npm run prepare:assets` | Regenerate optimized menu WebP images and PWA icons |
-| `npm run test:local` | Node test-suite for the local data layer/services (36 tests, uses `fake-indexeddb`) |
+| `npm run test:local` | Node test-suite for the local data layer/services (37 tests, uses `fake-indexeddb`) |
 | `npm run lint` | ESLint |
 
 ### Verification performed
 
-- `npm run test:local` — **36/36 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
+- `npm run test:local` — **37/37 passing**: seeding, auth & PIN, categories/menu CRUD, inventory &
   stock transactions, recipes & auto out-of-stock, variants/add-ons & price calculation, orders
-  (numbering, stock deduction on completion, replenishment on void, merges, tab items), loyalty
-  stamps/rewards/cards, expenses, sales reports, dashboard, settings, uploads, export/import.
-- Headless Chromium E2E against the production build — **23/23 passing** with zero console errors,
+  (numbering, stock deduction on completion, replenishment on void, merges, tab items), staff
+  accountability attribution (`createdBy` / `processedBy`, payment attribution not overwritten by
+  kitchen completion), loyalty stamps/rewards/cards, expenses, sales reports, dashboard, settings,
+  uploads, backup export/import (no accounts/PIN exported, local accounts/PIN preserved, legacy
+  backups ignored for accounts).
+- Headless Chromium E2E against the production build — **24/24 passing** with zero console errors,
   page errors or failed requests: manifest & service-worker precache (13 entries), login, IndexedDB
   seeding, POS image loading (51/51 inlined images), creating an order via the UI
-  (`ORD-YYYYMMDD-00001`), all staff pages rendering (Products 52 images), backup export → reset →
-  restore, **offline reload** (dashboard + orders + 51/51 POS images from cache), session
-  persistence and invalid-login error handling.
-- Live Netlify site verified with a persistent browser profile: precache **13 entries in ~6 s**,
-  "Offline Ready" toast shown; closing the browser and cold-starting it offline still loads the
-  dashboard from the service worker cache.
+  (`ORD-YYYYMMDD-00001`), order details showing *Taken By (Staff) = Admin User*, Reports showing
+  the Cashier Accountability table with the `unpaid/open` flag, all staff pages rendering
+  (Products 52 images), backup export → reset → restore (backup JSON verified to contain no
+  `users`, no `managerPin`, no password data), **offline reload** (dashboard + orders + 51/51 POS
+  images from cache), session persistence and invalid-login error handling.
+- Live Netlify site verified: precache **13 entries in ~6 s**, "Offline Ready" toast, persistent
+  profile cold-start offline; new order records `createdBy: "Admin User"`, order details show
+  Taken By, Reports shows Cashier Accountability, and the downloaded backup has no `users`,
+  `managerPin`, or password data.
 
 ### Offline troubleshooting
 

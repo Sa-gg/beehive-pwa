@@ -400,7 +400,9 @@ export async function create(data: CreateOrderInput): Promise<OrderResponse> {
     updatedAt: now,
     completedAt: null,
     linkedOrderId: data.linkedOrderId || null,
-    createdBy: data.createdBy || (data.deviceId ? 'GUEST' : null),
+    // Accountability: always attribute the order to the actual logged-in staff
+    // member (name), never a generic role label.
+    createdBy: data.createdBy || currentUserName() || (data.deviceId ? 'GUEST' : null),
     deviceId: data.deviceId || null,
     processedBy: null,
     authorizedBy: null,
@@ -523,13 +525,27 @@ export async function update(id: string, data: UpdateOrderInput): Promise<OrderR
 
   let loyalty: LoyaltyResult = {};
 
+  // Accountability: stamp who handled the money/completion.
+  // - When an order becomes PAID, processedBy is the staff member who took payment.
+  // - When an order becomes COMPLETED without a prior payment handler, processedBy
+  //   is the staff member who completed it.
+  // - A later kitchen/status click must not overwrite the cashier who took payment.
+  const nowCompleting = !wasCompleted && order.status === 'COMPLETED';
+  const nowPaying = !wasPaid && order.paymentStatus === 'PAID';
+  if (data.processedBy === undefined) {
+    if (nowPaying || (nowCompleting && !order.processedBy)) {
+      const actor = currentUserName();
+      if (actor) order.processedBy = actor;
+    }
+  }
+
   // Completing an order deducts stock (idempotent per order)
-  if (!wasCompleted && order.status === 'COMPLETED') {
+  if (nowCompleting) {
     await deductInventoryForCompletedOrder(id);
   }
 
   // Payment transitions
-  if (!wasPaid && order.paymentStatus === 'PAID') {
+  if (nowPaying) {
     loyalty = await awardLoyaltyIfEligible(order);
   } else if (wasPaid && (order.paymentStatus === 'VOIDED' || order.paymentStatus === 'REFUNDED')) {
     await reverseLoyaltyIfNeeded(order);
@@ -563,8 +579,11 @@ export async function updateStatus(id: string, status: string, processedByArg?: 
   const now = nowIso();
   order.status = status as OrderStatus;
   if (isCompleting) {
-    const processedBy = processedByArg || currentUserName();
-    if (processedBy) order.processedBy = processedBy;
+    // Keep the cashier who already took payment; otherwise stamp the completer.
+    if (!order.processedBy) {
+      const processedBy = processedByArg || currentUserName();
+      if (processedBy) order.processedBy = processedBy;
+    }
     order.completedAt = now;
   }
   order.updatedAt = now;
@@ -584,7 +603,11 @@ export async function markAsPaid(id: string, paymentMethod: string): Promise<Ord
   const now = nowIso();
   order.paymentStatus = 'PAID';
   order.paymentMethod = paymentMethod;
-  if (!wasPaid) order.paidAt = now;
+  if (!wasPaid) {
+    order.paidAt = now;
+    const actor = currentUserName();
+    if (actor) order.processedBy = actor;
+  }
   order.updatedAt = now;
   const loyalty = wasPaid ? {} : await awardLoyaltyIfEligible(order);
   await save('orders');

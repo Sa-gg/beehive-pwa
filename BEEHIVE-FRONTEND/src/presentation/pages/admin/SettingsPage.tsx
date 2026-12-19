@@ -496,7 +496,7 @@ export const SettingsPage = () => {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      toast.success('Backup Downloaded', 'Keep this file safe — it contains all your store data')
+      toast.success('Backup Downloaded', 'Keep this file safe — staff accounts and the manager PIN are not included')
     } catch (error) {
       console.error('Export failed:', error)
       toast.error('Export Failed', 'Could not create the backup file')
@@ -1195,7 +1195,9 @@ export const SettingsPage = () => {
                     <p className="text-blue-700/80">
                       There is no server — orders, products, inventory and accounts are saved in this
                       browser's IndexedDB. Export a backup before clearing browser data or switching
-                      devices, and restore it on the new device.
+                      devices, and restore it on the new device. Staff accounts (including password
+                      hashes) and the manager PIN are never included in backups — they stay on this
+                      device only.
                     </p>
                   </div>
                 </div>
