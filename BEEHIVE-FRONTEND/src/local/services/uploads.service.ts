@@ -5,6 +5,7 @@
 // ============================================================================
 
 import { deleteUpload, getDb, initDb, saveUpload } from '../db';
+import { getInlinedMenuImage } from '../menuImages';
 import { nowIso, type UploadRecord } from '../types';
 
 const MAX_SIZE = 5 * 1024 * 1024;
@@ -47,6 +48,11 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 export function resolveImageUrl(path?: string | null): string | undefined {
   if (!path) return undefined;
   if (/^(https?:|data:|blob:)/i.test(path)) return path;
+  // Seed menu photos are inlined in the app bundle (no network request needed)
+  if (path.startsWith('/menu-images/')) {
+    const inlined = getInlinedMenuImage(path);
+    if (inlined) return inlined;
+  }
   if (path.startsWith('/uploads/')) {
     const filename = path.split('/').pop() || '';
     const upload = getDb().uploads.get(filename);

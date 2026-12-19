@@ -8,6 +8,47 @@
   to = "/index.html"
   status = 200
 
+# ---------------------------------------------------------------------------
+# Caching
+# Netlify's default for static files is "max-age=0, must-revalidate", which
+# makes its edge re-fetch files from origin on every request. Hashed assets
+# and images can be cached long-term so the service-worker precache finishes
+# quickly (and offline installs are reliable on slow connections).
+# ---------------------------------------------------------------------------
+
+# Vite build output: filenames contain a content hash -> immutable
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Bundled menu photos + PWA icons
+[[headers]]
+  for = "/menu-images/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/icons/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+# Entry files must always revalidate so new deployments are picked up
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/registerSW.js"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
 # Never cache the service worker so PWA updates roll out immediately
 [[headers]]
   for = "/sw.js"
@@ -18,3 +59,4 @@
   for = "/manifest.webmanifest"
   [headers.values]
     Content-Type = "application/manifest+json"
+    Cache-Control = "public, max-age=0, must-revalidate"

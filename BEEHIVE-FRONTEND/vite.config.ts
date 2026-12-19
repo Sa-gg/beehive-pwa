@@ -15,7 +15,9 @@ export default defineConfig({
     }),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // Registration is done in-app via `virtual:pwa-register/react` (see App.tsx)
+      // so we can show an "Offline Ready" toast when precaching completes.
+      injectRegister: null,
       manifest: {
         name: 'BEEHIVE POS',
         short_name: 'BEEHIVE',
@@ -34,7 +36,13 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg,jpeg,woff,woff2}'],
-        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        // The optional background-removal WASM (ONNX runtime ~23 MB + its JS
+        // bundles) is lazy-loaded only when that feature is used and is far too
+        // large to precache. Everything else (one JS bundle + CSS + icons) is
+        // precached, so first-time offline installation finishes in seconds.
+        globIgnores: ['**/assets/ort*'],
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        inlineWorkboxRuntime: true,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

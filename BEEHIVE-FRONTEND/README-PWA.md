@@ -50,15 +50,17 @@ registered to the account (e.g. `09123456789`).
 ### Netlify
 
 - `netlify.toml` in this folder sets the build (`npm run build`), publish folder (`dist`), the SPA
-  redirect and no-cache headers for `sw.js`.
+  redirect, no-cache headers for `index.html`/`sw.js`/`manifest.webmanifest`, and long-lived
+  cache headers for hashed assets (`/assets/*`) and images. These long cache headers matter:
+  without them Netlify re-fetches every file from origin, which made the first offline precache
+  take 70+ seconds from this region.
 - Manual redeploy from this folder: `netlify deploy --prod` (runs the build, uploads `dist`).
 - To deploy automatically on every push, connect the GitHub repo in the Netlify dashboard:
   project → **Project configuration → Build & deploy → Link repository** (or run `netlify init`
   in a terminal and authorize GitHub). The site lives in the `BEEHIVE-FRONTEND` subfolder of the
   repository, so set **Base directory** to `BEEHIVE-FRONTEND`.
-- First visit on a new device: the service worker precaches ~142 files (~4 MB) in the background.
-  On a slower connection this can take 1–2 minutes — let the first full load finish before going
-  offline.
+- First visit on a new device (or after an update): keep the app online for ~5–10 seconds until
+  the green **"Offline Ready"** toast appears. Only then is it safe to go offline.
 
 ## Deploy to Vercel
 
@@ -112,21 +114,34 @@ export a backup on the old device and import it on the new one
 
 ### Images & assets
 
-- Seed menu photos are optimized into `public/menu-images/<item-id>.webp` (52 files, ~0.9 MB total)
-  from the original source assets. Re-run with `npm run prepare:assets` (uses `sharp`).
+- Seed menu photos are optimized WebP files in `src/assets/menu-webp/` (52 files, ~0.9 MB total)
+  and are **inlined into the app bundle as data URLs** (`local/menuImages.ts`, Vite `?inline`).
+  Records still store `/menu-images/<item-id>.webp`; `resolveImageUrl()` maps them to the
+  inlined data URL. This removes 52 separate network requests from the precache.
+- Re-run the optimization with `npm run prepare:assets` (uses `sharp`) if source photos change.
 - PWA icons (192, 512, maskable 512, Apple touch icon) are generated into `public/icons/` from the
   BEEHIVE logo.
-- Unused large marketing photos were removed from `public/assets/` (deploy size cut from ~46 MB
-  to ~1.4 MB of public files, plus the lazy-loaded background-removal WASM in `dist`).
+- Unused large marketing photos were removed from `public/assets/` (public files dropped from
+  ~46 MB to ~0.6 MB; the only large artifact left is the lazy-loaded background-removal WASM).
 - New image uploads (products, receipts, etc.) are stored in IndexedDB as data URLs and served
   through `resolveImageUrl`. The existing image compression UI still runs before upload.
 
 ### PWA
 
-- `vite-plugin-pwa` with `generateSW` (Workbox): precaches the app shell, all pages/chunks, icons
-  and menu images (~4 MB, 142 cache entries) and provides SPA navigation fallback, so the app
-  reloads and navigates **fully offline**.
-- `registerType: 'autoUpdate'` — a new deployment updates on next load.
+- `vite-plugin-pwa` with `generateSW` (Workbox, runtime inlined into `sw.js`): precaches **13
+  files (~3.6 MB)**: `index.html`, one JS bundle, one CSS file, icons, logo, manifest and the small
+  Workbox client. SPA navigation fallback is included, so the app reloads and navigates **fully
+  offline**.
+- Pages are imported statically (no lazy route chunks) and menu photos are inlined, so the whole
+  app is essentially one JS bundle. First-time precache on the live Netlify site now completes in
+  ~6 seconds (measured) instead of ~70–90 seconds.
+- Registration uses `useRegisterSW` from `virtual:pwa-register/react` in `App.tsx`
+  (`injectRegister: null` in `vite.config.ts`). On first install it shows a green **"Offline
+  Ready"** toast once caching has finished.
+- `registerType: 'autoUpdate'` — a new deployment installs in the background and the app reloads
+  automatically on the next online visit.
+- The optional background-removal ONNX runtime (`/assets/ort*`, ~23 MB WASM) is excluded from
+  the precache (`globIgnores`) and stays lazy-loaded on demand.
 - Manifest: name "BEEHIVE POS", short name "BEEHIVE", `display: standalone`, theme `#F9C900`.
 - `index.html` includes theme-color, iOS meta tags and icons.
 
@@ -182,11 +197,25 @@ Run from `BEEHIVE-FRONTEND/`:
   (numbering, stock deduction on completion, replenishment on void, merges, tab items), loyalty
   stamps/rewards/cards, expenses, sales reports, dashboard, settings, uploads, export/import.
 - Headless Chromium E2E against the production build — **23/23 passing** with zero console errors,
-  page errors or failed requests: manifest & service-worker precache (142 entries), login, IndexedDB
-  seeding, POS image loading (51/51), creating an order via the UI (`ORD-YYYYMMDD-00001`), all
-  staff pages rendering (Products 52 images), backup export → reset → restore, **offline reload**
-  (dashboard + orders + 51/51 POS images served from the service-worker cache), session
+  page errors or failed requests: manifest & service-worker precache (13 entries), login, IndexedDB
+  seeding, POS image loading (51/51 inlined images), creating an order via the UI
+  (`ORD-YYYYMMDD-00001`), all staff pages rendering (Products 52 images), backup export → reset →
+  restore, **offline reload** (dashboard + orders + 51/51 POS images from cache), session
   persistence and invalid-login error handling.
+- Live Netlify site verified with a persistent browser profile: precache **13 entries in ~6 s**,
+  "Offline Ready" toast shown; closing the browser and cold-starting it offline still loads the
+  dashboard from the service worker cache.
+
+### Offline troubleshooting
+
+- **"You're offline" after installing:** open the installed app once while connected and wait for
+  the green **"Offline Ready"** toast (about 5–10 seconds). Do not switch to airplane mode until
+  you see it. On Android Chrome the installed app shares the browser's cache; on iOS the Home
+  Screen app may need its own first online load before it works offline.
+- **After a new deployment:** open the app online once — the new version installs itself and
+  reloads automatically, then shows "Offline Ready" again.
+- Already-installed copies from before the caching fix will pick up the new service worker on the
+  next online open (may require one reload); reinstalling is not necessary.
 
 ### Known limitations
 

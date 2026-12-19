@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
 import { RouterProvider } from 'react-router-dom'
+import { useRegisterSW } from 'virtual:pwa-register/react'
 import { router } from './routes'
 import { useAuthStore } from './store/authStore'
 import { useSettingsStore } from './store/settingsStore'
 import { settingsApi } from '../infrastructure/api/settings.api'
-import { ToastContainer } from './components/common/ToastNotification'
+import { ToastContainer, toast } from './components/common/ToastNotification'
 
 function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth)
@@ -26,6 +27,18 @@ function App() {
     setCashierCanApplyDiscount,
     setCashierCanApplyDeliveryAmount,
   } = useSettingsStore()
+
+  // Register the service worker and tell the user when the app is ready offline.
+  // With `registerType: 'autoUpdate'`, updates are applied and the page reloads
+  // automatically on the next online visit.
+  useRegisterSW({
+    onOfflineReady() {
+      toast.success('Offline Ready', 'BEEHIVE is cached on this device and now works without internet')
+    },
+    onRegisterError(error) {
+      console.error('Service worker registration failed:', error)
+    },
+  })
 
   useEffect(() => {
     checkAuth()

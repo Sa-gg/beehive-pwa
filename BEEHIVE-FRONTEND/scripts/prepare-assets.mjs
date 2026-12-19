@@ -1,4 +1,4 @@
-// Build-time asset pipeline for the PWA:
+﻿// Build-time asset pipeline for the PWA:
 //  - compresses menu photos into small WebP files (public/menu-images/<item-id>.webp)
 //  - generates PWA icons from the BEEHIVE logo (public/icons/*)
 //  - optimizes public/assets/logo.png and prunes unused large photos from public/assets
@@ -13,7 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, '..');
 const srcAssets = path.join(frontendRoot, 'src', 'assets');
 const publicDir = path.join(frontendRoot, 'public');
-const menuOutDir = path.join(publicDir, 'menu-images');
+const menuOutDir = path.join(srcAssets, 'menu-webp');
 const iconsOutDir = path.join(publicDir, 'icons');
 
 const MENU_IMAGES = {
