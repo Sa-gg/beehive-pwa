@@ -18,11 +18,28 @@ export interface FirebaseWebConfig {
 export function parseFirebaseConfig(input: string): FirebaseWebConfig {
   const raw = (input || '').trim();
   if (!raw) throw new Error('Paste your Firebase web config (firebaseConfig object) first');
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('Could not find a { ... } object in the Firebase config');
+  // If the whole console snippet was pasted (imports + `const firebaseConfig = {...}` +
+  // initializeApp), anchor on the config assignment so the import braces are ignored.
+  const decl = /firebaseConfig\s*=\s*/.exec(raw);
+  const from = decl ? decl.index + decl[0].length : 0;
+  const start = raw.indexOf('{', from);
+  if (start === -1) throw new Error('Could not find a { ... } object in the Firebase config');
+  // Find the matching closing brace (ignoring braces inside quoted strings).
+  let end = -1;
+  let depth = 0;
+  let quote = '';
+  for (let i = start; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\') { i++; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
   }
+  if (end === -1) throw new Error('Could not find a { ... } object in the Firebase config');
   let body = raw.slice(start, end + 1);
   // Remove JS comments (// ...) and /* ... */ just in case
   body = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'])\/\/[^\n\r]*/g, '$1');

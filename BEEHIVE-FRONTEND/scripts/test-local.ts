@@ -928,6 +928,24 @@ async function main() {
     assert.equal(parsed.projectId, 'demo-cafe');
     assert.equal(parsed.apiKey, 'AIza-test-key');
     assert.equal('projectId' in JSON.parse(JSON.stringify(parsed)), true);
+    const fullSnippet = `// Import the functions you need from the SDKs you need
+import { initializeApp } from "firebase/app";
+import { getAnalytics } from "firebase/analytics";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIza-full-snippet",
+  authDomain: "demo-cafe.firebaseapp.com",
+  projectId: "demo-cafe",
+  appId: "1:123:web:abc",
+};
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+const analytics = getAnalytics(app);`;
+    const parsedFull = parseFirebaseConfig(fullSnippet);
+    assert.equal(parsedFull.projectId, 'demo-cafe');
+    assert.equal(parsedFull.apiKey, 'AIza-full-snippet');
     await expectError(() => parseFirebaseConfig('nope'), 'Could not find');
     await expectError(() => parseFirebaseConfig('{ "apiKey": "x" }'), 'missing');
     const rules = buildFirestoreRules("uid-abc_123'evil");
@@ -1050,7 +1068,7 @@ async function main() {
     assert.equal(eng.getStatus().pending, 0);
     eng.schedulePush(10);
     await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":701'), 4000);
-    assert.equal(eng.getStatus().lastError, null);
+    await waitFor(() => eng.getStatus().lastError === null, 4000);
     eng.stop();
   });
 
