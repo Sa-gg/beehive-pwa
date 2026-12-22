@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BEEHIVE POS</string>
+    <string name="title_activity_main">BEEHIVE POS</string>
+    <string name="package_name">com.beehive.pos</string>
+    <string name="custom_url_scheme">com.beehive.pos</string>
+</resources>

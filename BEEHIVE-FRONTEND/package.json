@@ -10,9 +10,14 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "prepare:assets": "node scripts/prepare-assets.mjs",
-    "test:local": "tsx scripts/test-local.ts"
+    "test:local": "tsx scripts/test-local.ts",
+    "android:sync": "npm run build && cap sync android",
+    "android:apk": "npm run build && cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@delicity/capacitor-thermal-printer": "^8.5.5",
     "@imgly/background-removal": "^1.7.0",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
@@ -38,6 +43,8 @@
   },
   "devDependencies": {
     "@achrinza/node-ipc": "^9.2.10",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.7.1",
     "@eslint/js": "^9.39.1",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.5",

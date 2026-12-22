@@ -6,6 +6,24 @@ import { useAuthStore } from './store/authStore'
 import { useSettingsStore } from './store/settingsStore'
 import { settingsApi } from '../infrastructure/api/settings.api'
 import { ToastContainer, toast } from './components/common/ToastNotification'
+import { isNativeApp } from '../local/nativePrinter'
+
+// Web/PWA only: register the service worker and tell the user when the app is
+// ready offline. With `registerType: 'autoUpdate'`, updates are applied and the
+// page reloads automatically on the next online visit. The Android app (Capacitor)
+// bundles its assets locally, so it must NOT register a service worker (it could
+// serve stale files after an APK update).
+function PwaServiceWorker() {
+  useRegisterSW({
+    onOfflineReady() {
+      toast.success('Offline Ready', 'BEEHIVE is cached on this device and now works without internet')
+    },
+    onRegisterError(error) {
+      console.error('Service worker registration failed:', error)
+    },
+  })
+  return null
+}
 
 function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth)
@@ -27,18 +45,6 @@ function App() {
     setCashierCanApplyDiscount,
     setCashierCanApplyDeliveryAmount,
   } = useSettingsStore()
-
-  // Register the service worker and tell the user when the app is ready offline.
-  // With `registerType: 'autoUpdate'`, updates are applied and the page reloads
-  // automatically on the next online visit.
-  useRegisterSW({
-    onOfflineReady() {
-      toast.success('Offline Ready', 'BEEHIVE is cached on this device and now works without internet')
-    },
-    onRegisterError(error) {
-      console.error('Service worker registration failed:', error)
-    },
-  })
 
   useEffect(() => {
     checkAuth()
@@ -80,6 +86,7 @@ function App() {
     <>
       <RouterProvider router={router} />
       <ToastContainer />
+      {!isNativeApp() && <PwaServiceWorker />}
     </>
   )
 }

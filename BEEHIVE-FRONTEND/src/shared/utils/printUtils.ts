@@ -1,9 +1,23 @@
+import { isNativeApp } from '../../local/nativePrinter'
+import { toast } from '../../presentation/components/common/ToastNotification'
+
 /**
  * Print utility that uses an iframe instead of opening a new tab
  * This prevents focus issues when the print dialog is cancelled
  * @param htmlContent - The HTML content to print
  */
 export const printWithIframe = (htmlContent: string): void => {
+  // Android WebView has no browser print dialog. Receipts are routed to the
+  // native thermal printer instead (see receiptPrint.ts); A4 report/summary
+  // printing stays a browser/PWA feature (CSV export is available on device).
+  if (isNativeApp()) {
+    toast.info(
+      'Use the browser for report printing',
+      'In the Android app, receipts print via the thermal printer. A4 reports can be exported as CSV or printed from the PWA.',
+    )
+    return
+  }
+
   // Remove any existing print iframe
   const existingIframe = document.getElementById('print-iframe')
   if (existingIframe) {

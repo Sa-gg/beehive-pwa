@@ -24,6 +24,16 @@ import { SyncEngine, type SyncBackend, type SyncSnapshotChange, type SyncWriteOp
 import { parseFirebaseConfig, buildFirestoreRules, friendlyFirebaseError } from '../src/local/firebaseConfig';
 import { encryptBackup, decryptBackup, isEncryptedBackup } from '../src/local/backupCrypto';
 import { buildEncryptedBackup, restoreBackupText } from '../src/local/backup';
+import {
+  buildKitchenPrintItems,
+  buildMergedReceiptPrintItems,
+  buildPrinterTestItems,
+  buildReceiptPrintItems,
+  receiptColumnsForPaper,
+  sanitizePrintText,
+  twoColumnLines,
+  wrapPrintText,
+} from '../src/shared/utils/receiptPrintItems';
 
 let passed = 0;
 let failed = 0;
@@ -1070,6 +1080,76 @@ const analytics = getAnalytics(app);`;
     await waitFor(() => (backend.serverGet('menu_items', syncMenu.id) || '').includes('"price":701'), 4000);
     await waitFor(() => eng.getStatus().lastError === null, 4000);
     eng.stop();
+  });
+
+  await test('thermal receipt ESC/POS items: layout, peso sign, wrapping, kitchen copy', async () => {
+    assert.equal(receiptColumnsForPaper(58), 32);
+    assert.equal(receiptColumnsForPaper(80), 48);
+    assert.equal(sanitizePrintText('₱1,234.00 🐝 Café'), 'PHP 1,234.00 Café');
+    assert.deepEqual(wrapPrintText('alpha beta gamma delta', 11), ['alpha beta', 'gamma delta']);
+    const col = twoColumnLines('TOTAL:', 'PHP 1,234.00', 32);
+    assert.equal(col.length, 1);
+    assert.equal(col[0].length, 32);
+    assert.ok(col[0].endsWith('PHP 1,234.00'));
+
+    const data = {
+      orderNumber: 'ORD-20261222-7',
+      createdAt: '2026-12-22T10:00:00.000Z',
+      customerName: 'Juan Dela Cruz',
+      tableNumber: '5',
+      orderType: 'DINE_IN',
+      paymentMethod: 'CASH',
+      paymentStatus: 'PAID',
+      items: [
+        {
+          name: 'Bacon Pepperoni Pizza With Extra Cheese',
+          quantity: 2,
+          price: 299,
+          subtotal: 598,
+          variantName: 'Large',
+          addons: [{ addonName: 'Extra Cheese', quantity: 2, addonPrice: 20, subtotal: 40 }],
+          notes: 'no onions',
+        },
+        { name: 'Voided Item', quantity: 1, price: 99, subtotal: 99, status: 'VOIDED' as const },
+      ],
+      totalAmount: 638,
+      cashReceived: 700,
+      changeAmount: 62,
+    };
+    const items = buildReceiptPrintItems(data, 32) as any[];
+    const texts = items.filter((i) => i.type === 'text').map((i) => i.value as string);
+    const joined = texts.join('\n');
+    assert.ok(joined.includes('BEEHIVE'));
+    assert.ok(joined.includes('#0007'));
+    assert.ok(joined.includes('Juan Dela Cruz'));
+    assert.ok(!joined.includes('Voided Item'), 'voided items must not print');
+    assert.ok(joined.includes('PHP 598.00'));
+    assert.ok(joined.includes('PHP 40.00'));
+    assert.ok(joined.includes('Note: no onions'));
+    assert.ok(joined.includes('TOTAL:') && joined.includes('PHP 638.00'));
+    assert.ok(joined.includes('Change:') && joined.includes('PHP 62.00'));
+    for (const t of texts) {
+      assert.ok(t.length <= 32, `line exceeds 32 columns: "${t}"`);
+      assert.ok(!/[₱🐝]/.test(t), 'unsupported glyph leaked into receipt text');
+    }
+    assert.equal(items.filter((i) => i.type === 'cut').length, 1);
+
+    const kitchen = buildKitchenPrintItems({ ...data, items: [data.items[0]] }, 32) as any[];
+    const kTexts = kitchen.filter((i) => i.type === 'text').map((i) => i.value as string);
+    assert.ok(kTexts.includes('KITCHEN COPY'));
+    assert.ok(kTexts.some((t) => t.includes('2x Bacon Pepperoni')));
+    assert.ok(kTexts.some((t) => t.includes('+ Extra Cheese x2')));
+    assert.ok(kTexts.some((t) => t.includes('NOTE: no onions')));
+    assert.ok(!kTexts.join('\n').includes('PHP'), 'kitchen copy must not include prices');
+
+    const merged = buildMergedReceiptPrintItems(
+      { orderNumbers: ['ORD-20261222-1', 'ORD-20261222-2'], items: [{ name: 'Beef Burger', quantity: 1, price: 129 }], totalAmount: 129 },
+      32,
+    ) as any[];
+    assert.ok(merged.some((i) => i.type === 'text' && String(i.value).includes('#0001 + #0002')));
+
+    const testItems = buildPrinterTestItems('XP-58', 32) as any[];
+    assert.ok(testItems.some((i) => i.type === 'text' && String(i.value).includes('Printer: XP-58')));
   });
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

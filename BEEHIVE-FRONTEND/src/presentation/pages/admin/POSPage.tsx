@@ -13,8 +13,9 @@ import { ordersApi } from '../../../infrastructure/api/orders.api'
 import { useAuthStore } from '../../store/authStore'
 import { recipeApi } from '../../../infrastructure/api/recipe.api'
 import { useSettingsStore } from '../../store/settingsStore'
-import { printWithIframe } from '../../../shared/utils/printUtils'
-import { generateReceiptHTML, generateKitchenReceiptHTML } from '../../../shared/utils/receiptTemplate'
+import { generateReceiptHTML, generateKitchenReceiptHTML, type ReceiptData } from '../../../shared/utils/receiptTemplate'
+import { getReceiptColumns, printReceipt } from '../../../shared/utils/receiptPrint'
+import { buildKitchenPrintItems, buildReceiptPrintItems } from '../../../shared/utils/receiptPrintItems'
 import { CashCalculatorModal } from '../../components/common/CashCalculatorModal'
 import { FeeInputModal, type FeeType } from '../../components/common/FeeInputModal'
 import { toast } from '../../components/common/ToastNotification'
@@ -704,7 +705,7 @@ export const POSPage = () => {
   const printReceiptForOrder = (order: any, cashReceived?: number, changeAmount?: number) => {
     const items = orderItems.length > 0 ? orderItems : order.order_items || []
     
-    const receiptHTML = generateReceiptHTML({
+    const receiptData: ReceiptData = {
       orderNumber: order.orderNumber,
       createdAt: order.createdAt,
       customerName: order.customerName,
@@ -732,9 +733,10 @@ export const POSPage = () => {
       discountAmount: order.discountAmount || discountAmount,
       cashReceived: cashReceived,
       changeAmount: changeAmount
-    })
+    }
 
-    printWithIframe(receiptHTML)
+    const cols = getReceiptColumns()
+    void printReceipt(generateReceiptHTML(receiptData), buildReceiptPrintItems(receiptData, cols), { label: 'Receipt' })
   }
 
   const executePrintReceipt = async (cashReceived: number, changeAmount: number) => {
@@ -844,7 +846,7 @@ export const POSPage = () => {
       clearOrder()
       
       // Print receipt with actual order number from created order
-      const receiptHTML = generateReceiptHTML({
+      const receiptData: ReceiptData = {
         orderNumber: createdOrder.orderNumber,
         createdAt: createdOrder.createdAt || new Date().toISOString(),
         customerName: customerName || undefined,
@@ -858,34 +860,35 @@ export const POSPage = () => {
         discountAmount: discountAmount,
         cashReceived: cashReceived > 0 ? cashReceived : undefined,
         changeAmount: changeAmount > 0 ? changeAmount : undefined
-      })
+      }
 
-      printWithIframe(receiptHTML)
+      const receiptCols = getReceiptColumns()
+      await printReceipt(generateReceiptHTML(receiptData), buildReceiptPrintItems(receiptData, receiptCols), { label: 'Receipt' })
 
       // If kitchen copy setting is enabled, print a second receipt for kitchen
       if (printKitchenCopy) {
+        const kitchenData: ReceiptData = {
+          orderType: orderType,
+          customerName: customerName || undefined,
+          tableNumber: tableNumber || undefined,
+          items: itemsForReceipt.map(item => ({
+            name: item.name,
+            quantity: item.quantity,
+            price: 0, // Kitchen copy doesn't need price but type requires it
+            variantName: item.variantName || undefined,
+            notes: item.notes || undefined,
+            addons: item.addons?.map(a => ({
+              addonName: a.addonName,
+              quantity: a.quantity,
+              addonPrice: 0,
+              subtotal: 0
+            }))
+          })),
+          orderNumber: createdOrder.orderNumber,
+          totalAmount: 0
+        }
         setTimeout(() => {
-          const kitchenReceiptHTML = generateKitchenReceiptHTML({
-            orderType: orderType,
-            customerName: customerName || undefined,
-            tableNumber: tableNumber || undefined,
-            items: itemsForReceipt.map(item => ({
-              name: item.name,
-              quantity: item.quantity,
-              price: 0, // Kitchen copy doesn't need price but type requires it
-              variantName: item.variantName || undefined,
-              notes: item.notes || undefined,
-              addons: item.addons?.map(a => ({
-                addonName: a.addonName,
-                quantity: a.quantity,
-                addonPrice: 0,
-                subtotal: 0
-              }))
-            })),
-            orderNumber: createdOrder.orderNumber,
-            totalAmount: 0
-          })
-          printWithIframe(kitchenReceiptHTML)
+          void printReceipt(generateKitchenReceiptHTML(kitchenData), buildKitchenPrintItems(kitchenData, getReceiptColumns()), { label: 'Kitchen copy' })
         }, 500) // Small delay to allow first print to complete
       }
       
@@ -963,7 +966,7 @@ export const POSPage = () => {
         
         // Print kitchen copy if setting is enabled for Open Tab (edit mode)
         if (printKitchenCopyForOpenTab) {
-          const kitchenReceiptHTML = generateKitchenReceiptHTML({
+          const kitchenData: ReceiptData = {
             orderNumber: editingOrder.orderNumber,
             tableNumber: tableNumber || undefined,
             items: orderItems.map(item => ({
@@ -980,8 +983,8 @@ export const POSPage = () => {
               }))
             })),
             totalAmount: calculateGrandTotal()
-          })
-          printWithIframe(kitchenReceiptHTML)
+          }
+          void printReceipt(generateKitchenReceiptHTML(kitchenData), buildKitchenPrintItems(kitchenData, getReceiptColumns()), { label: 'Kitchen copy' })
         }
         
         // Show success toast
@@ -1040,7 +1043,7 @@ export const POSPage = () => {
         
         // Print kitchen copy if setting is enabled for Open Tab
         if (printKitchenCopyForOpenTab && !isLinkingOrder && !isReordering) {
-          const kitchenReceiptHTML = generateKitchenReceiptHTML({
+          const kitchenData: ReceiptData = {
             orderNumber: createdOrder.orderNumber,
             tableNumber: tableNumber || undefined,
             items: orderItems.map(item => ({
@@ -1057,8 +1060,8 @@ export const POSPage = () => {
               }))
             })),
             totalAmount: calculateGrandTotal()
-          })
-          printWithIframe(kitchenReceiptHTML)
+          }
+          void printReceipt(generateKitchenReceiptHTML(kitchenData), buildKitchenPrintItems(kitchenData, getReceiptColumns()), { label: 'Kitchen copy' })
         }
         
         // Show success toast with order number

@@ -10,7 +10,9 @@ import { menuItemsApi } from '../../../infrastructure/api/menuItems.api'
 import { DateFilter, type DateFilterValue, useDefaultDateFilter } from '../../components/common/DateFilter'
 import { printWithIframe } from '../../../shared/utils/printUtils'
 import { ManagerPinModal } from '../../components/common/ManagerPinModal'
-import { generateReceiptHTML } from '../../../shared/utils/receiptTemplate'
+import { generateReceiptHTML, type ReceiptData } from '../../../shared/utils/receiptTemplate'
+import { getReceiptColumns, printReceipt as printReceiptOutput } from '../../../shared/utils/receiptPrint'
+import { buildReceiptPrintItems } from '../../../shared/utils/receiptPrintItems'
 import { toast } from '../../components/common/ToastNotification'
 
 const formatOrderNumber = (orderNumber: string) => {
@@ -115,7 +117,7 @@ export const SalesPage = () => {
     const validItems = t.order_items.filter(i => i.status !== 'VOIDED')
     // Use item.subtotal which already includes addon prices
     const validTotal = validItems.reduce((sum, i) => sum + i.subtotal, 0)
-    const receiptHTML = generateReceiptHTML({
+    const receiptData: ReceiptData = {
       orderNumber: t.orderNumber,
       createdAt: t.completedAt || t.createdAt,
       customerName: t.customerName?.trim() || 'Guest',
@@ -142,8 +144,9 @@ export const SalesPage = () => {
       discountAmount: t.discountAmount,
       cashReceived: (t as any).cashReceived,
       changeAmount: (t as any).changeAmount
-    })
-    printWithIframe(receiptHTML)
+    }
+    const cols = getReceiptColumns()
+    void printReceiptOutput(generateReceiptHTML(receiptData), buildReceiptPrintItems(receiptData, cols), { label: 'Receipt' })
   }
 
   const exportCSV = () => {

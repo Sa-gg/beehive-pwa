@@ -308,6 +308,68 @@ the encrypted snapshot/restore safety net — both can be used together.)
 
 ---
 
+## Android App (Capacitor APK) - thermal printer support
+
+The same web build is wrapped as a native **Android app** with **Capacitor 8**
+(`android/` project, app ID `com.beehive.pos`). It bundles `dist` inside the APK, so it
+works fully offline with no browser, and adds native **ESC/POS thermal receipt printing**.
+
+### What the Android app adds
+
+- **Receipt printing to thermal printers** via `@delicity/capacitor-thermal-printer`
+  (ESC/POS; Bluetooth / BLE / Wi-Fi-LAN TCP 9100 / USB; Epson/Star/Brother/Zebra brand SDKs
+  when available). Settings -> **Receipt Printer - Thermal (Android app)**: pick paper width
+  (58 mm default / 80 mm), **Find Printers**, **Connect & Use** (saved as default),
+  **Test Print**, remove saved printers.
+- **Receipt text** (customer receipt, kitchen copy, merged receipt, combined bill) is
+  rendered as ESC/POS text: 32 columns on 58 mm paper, 48 columns on 80 mm; `₱` becomes
+  `PHP ` (the peso sign is not in the printer code page); voided items are skipped.
+  In the browser/PWA the same buttons still open the normal print dialog.
+- **No service worker** in the app (assets are already local; avoids stale caches after
+  APK updates). The PWA on Netlify is unchanged and still auto-updates.
+- App icon + splash generated from `public/icons/icon-512.png` (`assets/icon.png`,
+  `npx @capacitor/assets generate --android ...`).
+
+### Build the APK
+
+Requirements: JDK 21, Android SDK (`ANDROID_HOME`) with `platforms/android-36`,
+`build-tools/36.0.0`, `platform-tools`; `minSdkVersion = 26` (set in
+`android/variables.gradle` - required by the printer plugin).
+
+```bash
+cd BEEHIVE-FRONTEND
+npm install
+npm run android:apk      # = npm run build && cap sync android && cd android && gradlew.bat assembleDebug
+```
+
+Output: `android/app/build/outputs/apk/debug/app-debug.apk` (debug-signed - installable
+directly on a phone/tablet; enable "Install unknown apps" on the device). Rebuild and
+reinstall after web changes - unlike the PWA, the APK does not update itself.
+
+Release build (Play Store / wider sharing): create a keystore, add a `release`
+signingConfig, run `gradlew.bat assembleRelease` (or `bundleRelease` for AAB).
+
+### Notes / limitations in the Android app
+
+- **Fresh storage:** the APK has its own IndexedDB - connect it to **Live Sync**
+  (Settings -> Live Sync) to pull orders/products/settings from Firestore, or restore a
+  backup. Staff accounts, manager PIN, device settings and uploaded images stay
+  device-local (never synced), so re-create/export-import them on the tablet.
+- **A4 report/summary printing** (Sales, Reports, Expenses, Inventory, Stock Transactions)
+  uses the browser print dialog and is not available in the WebView - a toast explains
+  this. Use the PWA/browser for A4 printouts or export CSV from the app.
+- **Google Drive backup** uses an OAuth popup that Google blocks in embedded WebViews; it
+  would need a system-browser OAuth flow (`@capacitor/browser` + deep link). Firebase
+  email/password Live Sync works unchanged in the app.
+- **Bluetooth printers:** grant the Nearby devices permission when asked, and pair the
+  printer in Android Bluetooth settings first if needed. Wi-Fi printers must be on the
+  same network as the device.
+- The printer plugin is a community plugin (`@delicity/capacitor-thermal-printer@8.5.5`)
+  and has not been validated on every printer model - test with your actual hardware via
+  **Test Print**; the app also supports raw ESC/POS adapters and brand SDKs.
+
+---
+
 ## Accountability & Theft Prevention (Staff Attribution)
 
 Every order is attributed to the **actual logged-in staff account (by name)**, not a generic role:

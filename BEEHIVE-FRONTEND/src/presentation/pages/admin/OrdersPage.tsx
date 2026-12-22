@@ -6,11 +6,12 @@ import { Button } from '../../components/common/ui/button'
 import { Clock, CheckCircle, XCircle, Package, Search, Filter, Eye, Loader2, Printer, Merge, X, Grid3X3, LayoutGrid, MoreVertical, AlertTriangle, Ban, DollarSign, Gift, FileX, Link2, RotateCcw, ChefHat, Plus, Trash2, Columns3, Rows3 } from 'lucide-react'
 import { ordersApi, type PaymentStatus, type OrderStatus } from '../../../infrastructure/api/orders.api'
 import { menuItemsApi } from '../../../infrastructure/api/menuItems.api'
-import { printWithIframe } from '../../../shared/utils/printUtils'
+import { getReceiptColumns, printReceipt as printReceiptOutput } from '../../../shared/utils/receiptPrint'
+import { buildLinkedOrdersReceiptPrintItems, buildMergedReceiptPrintItems, buildReceiptPrintItems } from '../../../shared/utils/receiptPrintItems'
 import { useOrderEvents } from '../../../shared/hooks/useOrderEvents'
 import { ManagerPinModal } from '../../components/common/ManagerPinModal'
 import { CashCalculatorModal } from '../../components/common/CashCalculatorModal'
-import { generateReceiptHTML, generateMergedReceiptHTML, generateLinkedOrdersReceiptHTML, type ReceiptItem } from '../../../shared/utils/receiptTemplate'
+import { generateReceiptHTML, generateMergedReceiptHTML, generateLinkedOrdersReceiptHTML, type LinkedOrdersReceiptData, type MergedReceiptData, type ReceiptData, type ReceiptItem } from '../../../shared/utils/receiptTemplate'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useAuthStore } from '../../store/authStore'
 import { toast } from '../../components/common/ToastNotification'
@@ -673,7 +674,7 @@ export const OrdersPage = () => {
   const printMergedReceipt = () => {
     if (!mergedOrderData) return
 
-    const receiptHTML = generateMergedReceiptHTML({
+    const mergedData: MergedReceiptData = {
       orderNumbers: mergedOrderData.orderNumbers,
       customerName: mergedOrderData.customerName || undefined,
       tableNumber: mergedOrderData.tableNumber || undefined,
@@ -685,9 +686,10 @@ export const OrdersPage = () => {
         price: item.price
       })),
       totalAmount: mergedOrderData.totalAmount
-    })
+    }
 
-    printWithIframe(receiptHTML)
+    const cols = getReceiptColumns()
+    void printReceiptOutput(generateMergedReceiptHTML(mergedData), buildMergedReceiptPrintItems(mergedData, cols), { label: 'Merged receipt' })
   }
 
   // const updateOrderItems = (orderId: string, items: OrderItem[]) => {
@@ -802,7 +804,7 @@ export const OrdersPage = () => {
     // Use item.subtotal which includes addon prices
     const validTotal = validItems.reduce((sum, item) => sum + item.subtotal, 0)
 
-    const receiptHTML = generateReceiptHTML({
+    const receiptData: ReceiptData = {
       orderNumber: order.orderNumber,
       createdAt: order.createdAt,
       customerName: order.customerName || undefined,
@@ -830,9 +832,10 @@ export const OrdersPage = () => {
       discountAmount: order.discountAmount,
       cashReceived: cashReceived || (order as any).cashReceived,
       changeAmount: changeAmount || (order as any).changeAmount
-    })
+    }
 
-    printWithIframe(receiptHTML)
+    const cols = getReceiptColumns()
+    void printReceiptOutput(generateReceiptHTML(receiptData), buildReceiptPrintItems(receiptData, cols), { label: 'Receipt' })
   }
 
   const printReceipt = async (order: Order, markPaidFirst: boolean = false) => {
@@ -846,7 +849,7 @@ export const OrdersPage = () => {
     // Use item.subtotal which includes addon prices
     const validTotal = validItems.reduce((sum, item) => sum + item.subtotal, 0)
 
-    const receiptHTML = generateReceiptHTML({
+    const receiptData: ReceiptData = {
       orderNumber: order.orderNumber,
       createdAt: order.createdAt,
       customerName: order.customerName || undefined,
@@ -874,9 +877,10 @@ export const OrdersPage = () => {
       discountAmount: order.discountAmount,
       cashReceived: (order as any).cashReceived,
       changeAmount: (order as any).changeAmount
-    })
+    }
 
-    printWithIframe(receiptHTML)
+    const cols = getReceiptColumns()
+    void printReceiptOutput(generateReceiptHTML(receiptData), buildReceiptPrintItems(receiptData, cols), { label: 'Receipt' })
   }
 
   // ============ Linked Orders Functions ============
@@ -1050,7 +1054,7 @@ export const OrdersPage = () => {
       }
     })
 
-    const receiptHTML = generateLinkedOrdersReceiptHTML({
+    const linkedData: LinkedOrdersReceiptData = {
       parentOrder: {
         orderNumber: parentOrder.orderNumber,
         customerName: parentOrder.customerName || undefined,
@@ -1060,9 +1064,10 @@ export const OrdersPage = () => {
       combinedSubtotal: combinedTotal,
       combinedTax: 0,
       combinedTotal
-    })
+    }
 
-    printWithIframe(receiptHTML)
+    const cols = getReceiptColumns()
+    void printReceiptOutput(generateLinkedOrdersReceiptHTML(linkedData), buildLinkedOrdersReceiptPrintItems(linkedData, cols), { label: 'Combined bill' })
   }
 
   // Get today's date for filtering cancelled orders
